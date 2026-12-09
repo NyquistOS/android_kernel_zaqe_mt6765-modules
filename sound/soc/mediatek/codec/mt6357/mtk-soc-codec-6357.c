@@ -215,6 +215,17 @@ static bool GetDLStatus(void)
 static bool mAnaSuspend;
 void SetAnalogSuspend(bool bEnable)
 {
+	/* BF88/P30 DAP uses the external ES9018K2M DAC, so the MT6357 internal
+	 * analog codec component is never bound and mt6357_component_probe()
+	 * never runs -> mCodec_data stays NULL. mtk_routing_pm_ops_suspend()
+	 * still calls SetAnalogSuspend(true) unconditionally on every system
+	 * suspend, which dereferenced mCodec_data (offset 0xac) and paniced
+	 * (KE: SetAnalogSuspend+0x34, suspend path). With the analog codec not
+	 * in use there is nothing to suspend/restore, so bail out safely.
+	 */
+	if (!mCodec_data)
+		return;
+
 	pr_debug("%s bEnable ==%d mAnaSuspend = %d\n",
 		 __func__, bEnable, mAnaSuspend);
 	if ((bEnable == true) && (mAnaSuspend == false)) {

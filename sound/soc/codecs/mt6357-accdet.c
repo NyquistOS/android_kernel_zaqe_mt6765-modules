@@ -154,9 +154,19 @@ const struct of_device_id accdet_of_match[] = {
 static struct platform_driver accdet_driver;
 
 static atomic_t accdet_first;
+/* BF88/P30: boot-time "already inserted" detection needs BOTH the accdet
+ * hardware initialised AND the ASoC jack registered before it can report.
+ * Those happen in two independent places (the delay-init work vs the card
+ * late_probe -> mt6357_accdet_init), in an order that is not guaranteed, so
+ * whichever finishes last runs the check. accdet_hw_inited is set once the
+ * hardware init sequence has run; accdet_boot_plug_done makes the report fire
+ * at most once. */
+static bool accdet_hw_inited;
+static bool accdet_boot_plug_done;
 #define ACCDET_INIT_WAIT_TIMER (10 * HZ)
 static struct timer_list accdet_init_timer;
 static void delay_init_timerhandler(struct timer_list *t);
+static void accdet_report_boot_plug(const char *caller);
 /* micbias_timer: disable micbias if no accdet irq after eint,
  * timeout: 6 seconds
  * timerHandler: dis_micbias_timerhandler()
@@ -972,7 +982,26 @@ static u32 get_triggered_eint(void)
 static void eint_polarity_reverse(u32 eint_id)
 {
 	if (eint_id == PMIC_EINT0) {
-		if (accdet->cur_eint_state == EINT_PLUG_OUT) {
+		/*
+		 * Arm the polarity for the NEXT transition, based on the state
+		 * we have just ENTERED -- accdet->eint_id, freshly read from
+		 * ACCDET_CON18 bit10 in accdet_irq_handle().
+		 *
+		 * Do NOT use cur_eint_state here: this runs BEFORE
+		 * pmic_eint_queue_work() updates it, so it still holds the state
+		 * we just LEFT, and the polarity would be re-armed for the
+		 * transition that already happened -- i.e. it would never
+		 * reverse. Symptom: plug-in is detected, then the plug-out IRQ
+		 * never fires (ACCDET_EINT0 count stops incrementing) and the
+		 * jack stays reported as inserted, so playback does not pause.
+		 *
+		 * The old toggle in pmic_eint_queue_work() masked this by
+		 * flipping cur_eint_state blindly, which made the polarity
+		 * alternate by accident -- at the cost of desyncing forever on
+		 * any spurious IRQ. Both the state and the polarity must come
+		 * from the hardware.
+		 */
+		if (accdet->eint_id == EINT_PLUG_OUT) {
 			if (accdet->accdet_eint_type == IRQ_TYPE_LEVEL_HIGH)
 				accdet_clear_bit(ACCDET_EINT0_IRQ_POLARITY_ADDR,
 					ACCDET_EINT0_IRQ_POLARITY_SFT);
@@ -1346,21 +1375,41 @@ static int pmic_eint_queue_work(int eintID)
 
 	if (HAS_CAP(accdet->data->caps, ACCDET_PMIC_EINT0)) {
 		if (eintID == PMIC_EINT0) {
-			if (accdet->cur_eint_state == EINT_PLUG_IN) {
+			/*
+			 * Derive the plug state from the HARDWARE, not by
+			 * flipping cur_eint_state from its own previous value.
+			 *
+			 * accdet->eint_id was just read in accdet_irq_handle()
+			 * from ACCDET_CON18 bit10 (EINT0_MEM_IN) and is masked
+			 * to 0x1, so it maps directly onto
+			 * EINT_PLUG_OUT(0)/EINT_PLUG_IN(1). The stock firmware
+			 * does exactly this (it assigns that same bit straight
+			 * to its cur_eint_state).
+			 *
+			 * The old code toggled instead, and its
+			 * "eint_id != M_PLUG_OUT" guard was dead: M_PLUG_OUT(3)
+			 * belongs to enum eint_moisture_status, while eint_id
+			 * here can only ever be 0 or 1, so the guard was always
+			 * true. A single spurious or missed EINT therefore
+			 * inverted the state permanently, with no way to
+			 * resync from the hardware -- which is how the jack got
+			 * stuck reporting "inserted" with nothing plugged in.
+			 */
+			if (accdet->eint_id == EINT_PLUG_OUT) {
+				/* now unplugged: arm debounce for next plug-in */
 				accdet_set_debounce(eint_state000,
 						ACCDET_EINT0_DEB_IN_256);
 				accdet_set_debounce(accdet_state011,
 					cust_pwm_deb->debounce3);
 				accdet->cur_eint_state = EINT_PLUG_OUT;
 			} else {
+				/* now plugged in: arm debounce for next plug-out */
 				accdet_set_debounce(eint_state000,
 						ACCDET_EINT0_DEB_OUT_012);
-				if (accdet->eint_id != M_PLUG_OUT) {
-					accdet->cur_eint_state = EINT_PLUG_IN;
+				accdet->cur_eint_state = EINT_PLUG_IN;
 
-					mod_timer(&micbias_timer,
+				mod_timer(&micbias_timer,
 					jiffies + MICBIAS_DISABLE_TIMER);
-				}
 			}
 			ret = queue_work(accdet->eint_workqueue,
 					&accdet->eint_work);
@@ -1959,16 +2008,66 @@ void mt6357_accdet_late_init(unsigned long data)
 		accdet_init();
 		accdet_init_debounce();
 		accdet_init_once();
+		accdet_hw_inited = true;
+		accdet_report_boot_plug(__func__);
 	} else
 		pr_info("%s inited dts fail\n", __func__);
 }
 EXPORT_SYMBOL(mt6357_accdet_late_init);
+
+/* Detect a headset that is ALREADY inserted at boot.
+ * The jack EINT is edge-triggered, so no interrupt fires for a plug that was in
+ * place before power-on -- accdet would stay in its default PLUG_OUT state and
+ * audio would wrongly route to speaker until the user unplugs/replugs.
+ *
+ * This can only report once BOTH the accdet hardware is initialised AND the
+ * ASoC jack is registered; those complete in two independent code paths in an
+ * unspecified order, so this helper is called from the end of each and gated on
+ * accdet_hw_inited + accdet->jack.jack, running its body at most once. It reads
+ * the current EINT0 comparator level directly and, if a jack is present, runs
+ * the same report + polarity-reverse path a real insertion IRQ does (see
+ * accdet_irq_handle). eint_id 1 = EINT_PLUG_IN, 0 = OUT (ACCDET_CON18 bit10,
+ * EINT0_MEM_IN). PMIC EINT0 path only (no headset-eint-num in DT -> EINT0).
+ */
+static void accdet_report_boot_plug(const char *caller)
+{
+	u32 eint0;
+
+	if (!accdet || accdet_boot_plug_done)
+		return;
+	if (!accdet_hw_inited || !accdet->jack.jack) {
+		pr_info("%s: boot-plug check deferred (hw_inited=%d jack=%d) via %s\n",
+			__func__, accdet_hw_inited, !!(accdet && accdet->jack.jack),
+			caller);
+		return;
+	}
+
+	eint0 = accdet_read_bits(ACCDET_EINT0_MEM_IN_ADDR,
+				 ACCDET_EINT0_MEM_IN_SFT,
+				 ACCDET_EINT0_MEM_IN_MASK);
+	accdet->eint_id = eint0;
+	/* Always log the raw level so a boot where a headset is plugged but not
+	 * detected is diagnosable (EINT0_MEM_IN may not latch without an edge). */
+	pr_info("%s: boot-plug check via %s: EINT0_MEM_IN=%u (1=IN 0=OUT)\n",
+		__func__, caller, eint0);
+
+	accdet_boot_plug_done = true;
+	if (eint0 == EINT_PLUG_IN) {
+		pr_info("%s: headset present at boot, reporting insertion\n",
+			__func__);
+		eint_polarity_reverse(PMIC_EINT0);
+		pmic_eint_queue_work(PMIC_EINT0);
+	}
+}
 
 static void delay_init_work_callback(struct work_struct *work)
 {
 	accdet_init();
 	accdet_init_debounce();
 	accdet_init_once();
+
+	accdet_hw_inited = true;
+	accdet_report_boot_plug(__func__);
 }
 
 static void delay_init_timerhandler(struct timer_list *t)
@@ -1986,6 +2085,20 @@ int mt6357_accdet_init(struct snd_soc_component *component,
 {
 	int ret;
 
+	if (!accdet) {
+		pr_notice("%s(): accdet not probed yet, skipping\n", __func__);
+		return 0;
+	}
+
+	/*
+	 * Idempotent. This is now called from the card late_probe (BF88/P30 --
+	 * the internal-codec dai_link .init it used to hang off does not bind with
+	 * the external ES9018 DAC), and may still also be reached via that .init on
+	 * other boards. Register the jack exactly once.
+	 */
+	if (accdet->jack.jack)
+		return 0;
+
 	/* Enable Headset and 4 Buttons Jack detection */
 	ret = snd_soc_card_jack_new(card,
 				    "Headset Jack",
@@ -1994,7 +2107,8 @@ int mt6357_accdet_init(struct snd_soc_component *component,
 				    SND_JACK_MECHANICAL,
 				    &accdet->jack);
 	if (ret) {
-		pr_notice("Property 'mediatek,soc-accdet' missing/invalid\n");
+		pr_notice("%s(): snd_soc_card_jack_new failed %d\n",
+			  __func__, ret);
 		return ret;
 	}
 
@@ -2004,9 +2118,23 @@ int mt6357_accdet_init(struct snd_soc_component *component,
 	snd_jack_set_key(accdet->jack.jack, SND_JACK_BTN_2, KEY_VOLUMEUP);
 	snd_jack_set_key(accdet->jack.jack, SND_JACK_BTN_3, KEY_VOICECOMMAND);
 
-	snd_soc_component_set_jack(component, &accdet->jack, NULL);
+	/*
+	 * The analog codec component is unbound on the external-DAC board, so
+	 * component is NULL here -- snd_soc_component_set_jack() would NULL-deref
+	 * (it does not guard component->driver). Only wire it when present; accdet
+	 * reports plug state via accdet->jack (snd_soc_jack_report) regardless, so
+	 * detection does not depend on this.
+	 */
+	if (component)
+		snd_soc_component_set_jack(component, &accdet->jack, NULL);
 
-	return ret;
+	pr_info("%s(): Headset Jack registered\n", __func__);
+
+	/* Jack now exists; if the hardware init already ran (unspecified order),
+	 * report a headset that was already inserted at boot. If the hw init runs
+	 * later, its own call to this helper handles it. */
+	accdet_report_boot_plug(__func__);
+	return 0;
 }
 EXPORT_SYMBOL_GPL(mt6357_accdet_init);
 

@@ -790,11 +790,56 @@ static struct snd_soc_dai_link
 			     ARRAY_SIZE(mt_soc_exthp_dai) +
 			     ARRAY_SIZE(mt_soc_extspk_dai)];
 
+/*
+ * BF88/P30 headphone-jack fix: register the "Headset Jack" from the card
+ * late_probe instead of from MultiMedia1's dai_link .init (mt63xx_codec_init).
+ * That .init looked up the internal mt6357 ANALOG codec ("mtk-codec-mt6357"),
+ * which does NOT bind on this board (external ES9018 DAC), so the jack input
+ * device was never created: the PMIC ACCDET EINT0 comparator fired on every
+ * plug/unplug but the driver had no jack to report to, so Android never saw the
+ * headset (no "Headset Jack" in getevent, no wired-headset event). late_probe
+ * always runs with a fully-bound, registered card. mt6357_accdet_init() is now
+ * idempotent and tolerates a NULL codec component (it reports via its own
+ * snd_soc_jack), so this is safe alongside the legacy .init path.
+ */
+static int mt_soc_card_late_probe(struct snd_soc_card *card)
+{
+#if IS_ENABLED(CONFIG_SND_SOC_MT6357_ACCDET)
+	mt6357_accdet_init(NULL, card);
+#elif IS_ENABLED(CONFIG_SND_SOC_MT6358_ACCDET)
+	mt6358_accdet_init(NULL, card);
+#endif
+	return 0;
+}
+
 static struct snd_soc_card mt_snd_soc_card_mt = {
 	.name = "mt-snd-card",
 	.dai_link = mt_soc_dai_common,
 	.num_links = ARRAY_SIZE(mt_soc_dai_common),
+	.late_probe = mt_soc_card_late_probe,
 };
+
+/*
+ * Bind external audio devices described in "mediatek,aux-devs" (e.g. the
+ * dual ES9018K2M hifi DACs and the headphone anti-pop switch) to the
+ * sound card as auxiliary components. On this legacy-audio design the
+ * serial data reaches the DACs directly from the AFE, so the devices are
+ * not on a DAI link; binding them as aux components lets them follow the
+ * card bias level, i.e. power up, configure and unmute alongside playback
+ * and power down when the card goes idle.
+ */
+static int mt_soc_snd_setup_ext_dac(struct snd_soc_card *card,
+				    struct platform_device *pdev)
+{
+	int ret;
+
+	ret = snd_soc_of_parse_aux_devs(card, "mediatek,aux-devs");
+	if (ret < 0)
+		dev_err(&pdev->dev, "%s(), aux devs parse fail %d\n",
+			__func__, ret);
+
+	return ret;
+}
 
 static int mt_soc_snd_probe(struct platform_device *pdev)
 {
@@ -849,6 +894,10 @@ static int mt_soc_snd_probe(struct platform_device *pdev)
 
 	card->dev = &pdev->dev;
 	platform_set_drvdata(pdev, card);
+
+	ret = mt_soc_snd_setup_ext_dac(card, pdev);
+	if (ret)
+		return ret;
 
 	ret = devm_snd_soc_register_card(&pdev->dev, card);
 	if (ret)

@@ -48,6 +48,7 @@
 #include "mtk-soc-pcm-common.h"
 #include "mtk-soc-pcm-platform.h"
 #include <linux/dma-mapping.h>
+#include <linux/slab.h>
 
 #include "mtk-auddrv-common-func.h"
 #include "mtk-auddrv-gpio.h"
@@ -549,6 +550,54 @@ static int AudioDebug_Setting_Get(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
+/*
+ * External ES9018K2M DAC / WSP6580Q anti-pop switch power management.
+ *
+ * On this board there is no loudspeaker: the DAC is the sole audio output.
+ * Its "Ext DAC Switch"/"Anti-Pop Switch" controls are aux components on the
+ * same card, but the Android HAL never toggles them for the (speaker) route
+ * it selects, so nothing would power the DAC. The HAL does, however, flip
+ * "Audio_I2S1_Setting" On/Off on every playback open/close (extdac.support),
+ * so gate the DAC on that: powered only while I2S1 streams, saving battery
+ * when idle. Guarded by control lookup, so it is a no-op on boards that do
+ * not expose these controls.
+ */
+static struct snd_soc_card *mtk_ext_dac_card;
+
+static void mtk_ext_dac_ctl_set(const char *name, int value)
+{
+	struct snd_kcontrol *kctl;
+	struct snd_ctl_elem_value *uval;
+
+	if (!mtk_ext_dac_card) {
+		/* Loud on failure: the ES9018 power/unmute gating rides on these
+		 * kcontrol writes. A silent miss here means I2S1 streams into an
+		 * unpowered/muted DAC -> silence or noise, previously undiagnosable. */
+		pr_warn("%s(): ext-dac card not ready, '%s'=%d dropped\n",
+			__func__, name, value);
+		return;
+	}
+	/*
+	 * This runs from the Audio_I2S1_Setting .put callback, i.e. with
+	 * card->controls_rwsem already held for write by snd_ctl_elem_write().
+	 * Use the _locked lookup (which only asserts the lock is held) - taking
+	 * the rwsem again via snd_soc_card_get_kcontrol() would self-deadlock.
+	 */
+	kctl = snd_soc_card_get_kcontrol_locked(mtk_ext_dac_card, name);
+	if (!kctl || !kctl->put) {
+		pr_warn("%s(): ext-dac control '%s' not found, gating desync risk\n",
+			__func__, name);
+		return;
+	}
+
+	uval = kzalloc(sizeof(*uval), GFP_KERNEL);
+	if (!uval)
+		return;
+	uval->value.integer.value[0] = value;
+	kctl->put(kctl, uval);
+	kfree(uval);
+}
+
 static int AudioI2S1_Setting_Set(struct snd_kcontrol *kcontrol,
 				 struct snd_ctl_elem_value *ucontrol)
 {
@@ -558,10 +607,19 @@ static int AudioI2S1_Setting_Set(struct snd_kcontrol *kcontrol,
 		return -EINVAL;
 	}
 	AudioI2S1Setting = ucontrol->value.enumerated.item[0];
-	if (AudioI2S1Setting == true)
+	if (AudioI2S1Setting == true) {
+		/* Enable I2S1 clocks, power the DAC, then connect anti-pop. */
 		Auddrv_I2S1GpioSet();
-	else
+		mtk_ext_dac_ctl_set("DAC Left Ext DAC Switch", 1);
+		mtk_ext_dac_ctl_set("DAC Right Ext DAC Switch", 1);
+		mtk_ext_dac_ctl_set("Anti-Pop Switch", 1);
+	} else {
+		/* Reverse order: disconnect anti-pop, power DAC down, drop I2S1. */
+		mtk_ext_dac_ctl_set("Anti-Pop Switch", 0);
+		mtk_ext_dac_ctl_set("DAC Left Ext DAC Switch", 0);
+		mtk_ext_dac_ctl_set("DAC Right Ext DAC Switch", 0);
 		Auddrv_I2S1GpioReset();
+	}
 	return 0;
 }
 
@@ -943,6 +1001,8 @@ static int mtk_afe_routing_component_probe(struct snd_soc_component *component)
 				      ARRAY_SIZE(Audio_snd_routing_controls));
 	snd_soc_add_component_controls(component, Afe_Anc_controls,
 				      ARRAY_SIZE(Afe_Anc_controls));
+	/* Cache the card so Audio_I2S1_Setting can gate the external DAC. */
+	mtk_ext_dac_card = component->card;
 	/*Auddrv_Devtree_Init();*/
 	return 0;
 }

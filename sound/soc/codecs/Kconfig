@@ -114,6 +114,29 @@ config DEVICE_MODULES_SND_SOC_MT6660
 	  Select N if you don't have MT6660 on board.
 	  Select M to build this as module.
 
+config SND_SOC_ES9018K2M
+	tristate "ESS ES9018K2M SABRE32 Reference DAC"
+	depends on I2C
+	select REGMAP_I2C
+	help
+	  Enable support for the ESS ES9018K2M stereo 32-bit hi-fi DAC
+	  connected over I2C, running as an I2S clock consumer with a
+	  local oscillator. Supports dual-mono configurations where two
+	  chips reproduce one channel each.
+	  Select N if you don't have an ES9018K2M on board.
+	  Select M to build this as module.
+
+config SND_SOC_WSP6580Q
+	tristate "Winsemi WSP6580Q anti-pop audio switch"
+	depends on GPIOLIB
+	help
+	  Enable support for the Winsemi WSP6580Q anti-pop audio switch
+	  controlled through a single one-wire pulse-count GPIO. The
+	  switch sits between the DAC outputs and the headphone jack and
+	  is powered up/down with the audio path via DAPM.
+	  Select N if you don't have a WSP6580Q on board.
+	  Select M to build this as module.
+
 config DEVICE_MODULES_SND_SOC_MT6359
 	tristate "MediaTek MT6359 Codec"
 	depends on DEVICE_MODULES_MTK_PMIC_WRAP

@@ -291,6 +291,11 @@ static int mtk_deep_buffer_dl_close(struct snd_soc_component *component,
 		SetMemoryPathEnable(Soc_Aud_Digital_Block_I2S_OUT_DAC, false);
 		if (GetI2SDacEnable() == false)
 			SetI2SDacEnable(false);
+		/* stop external I2S1 output (mirror I2S0DL1 teardown) */
+		SetMemoryPathEnable(Soc_Aud_Digital_Block_I2S_OUT_2, false);
+		if (GetMemoryPathEnable(Soc_Aud_Digital_Block_I2S_OUT_2) ==
+		    false)
+			Afe_Set_Reg(AFE_I2S_CON3, 0x0, 0x1);
 
 		RemoveMemifSubStream(deep_buffer_mem_blk, substream);
 
@@ -363,6 +368,7 @@ static int mtk_deep_buffer_dl_prepare(struct snd_soc_component *component,
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	bool mI2SWLen;
+	unsigned int u32AudioI2S = 0;
 
 	pr_debug(
 		"%s: mPrepareDone = %d, format = %d, SNDRV_PCM_FORMAT_S32_LE = %d, SNDRV_PCM_FORMAT_U32_LE = %d, sample rate = %d\n",
@@ -372,6 +378,14 @@ static int mtk_deep_buffer_dl_prepare(struct snd_soc_component *component,
 
 	if (mPrepareDone == false) {
 		SetMemifSubStream(deep_buffer_mem_blk, substream);
+
+		/* Hi-res (>48kHz) needs the AFE APLL / low-jitter ("HD") clock or
+		 * the async ES9018K2M DAC gets no lockable bit clock and stays
+		 * silent (see mtk-soc-pcm-dl1-i2s0Dl1.c prepare for the full
+		 * rationale). Force HD on for >48k so a hi-res stream landing on
+		 * the deep-buffer path is never silent. */
+		if (runtime->rate > 48000)
+			deep_buffer_dl_hdoutput = 1;
 
 		if (runtime->format == SNDRV_PCM_FORMAT_S32_LE ||
 		    runtime->format == SNDRV_PCM_FORMAT_U32_LE) {
@@ -403,6 +417,17 @@ static int mtk_deep_buffer_dl_prepare(struct snd_soc_component *component,
 				  deep_buffer_mem_blk_io,
 				  Soc_Aud_AFE_IO_Block_I2S1_DAC_2);
 
+		/* External I2S1 (AFE_I2S_CON3) serializer feeds the ES9018 DAC
+		 * on this DAP. The deep-buffer path previously enabled only the
+		 * internal I2S DAC out (I2S_OUT_DAC) and never drove the physical
+		 * I2S1 output, so deep-buffer playback (the default media path)
+		 * was silent unless the I2S0DL1 path had already turned I2S1 on.
+		 * Mirror mtk-soc-pcm-dl1-i2s0Dl1.c and drive I2S1 here too. */
+		u32AudioI2S = SampleRateTransform(runtime->rate,
+				Soc_Aud_Digital_Block_I2S_OUT_2) << 8;
+		u32AudioI2S |= Soc_Aud_I2S_FORMAT_I2S << 3;
+		u32AudioI2S |= mI2SWLen << 1;
+
 		/* I2S out Setting */
 		if (deep_buffer_dl_hdoutput == true) {
 			pr_debug("%s deep_buffer_dl_hdoutput == %d\n", __func__,
@@ -416,7 +441,15 @@ static int mtk_deep_buffer_dl_prepare(struct snd_soc_component *component,
 			SetCLkMclk(Soc_Aud_I2S1,
 				   runtime->rate); /* select I2S */
 			EnableI2SCLKDiv(Soc_Aud_I2S1_MCKDIV, true);
+
+			u32AudioI2S |= Soc_Aud_LOW_JITTER_CLOCK << 12;
+		} else {
+			u32AudioI2S &= ~(Soc_Aud_LOW_JITTER_CLOCK << 12);
 		}
+
+		if (!GetMemoryPathEnable(Soc_Aud_Digital_Block_I2S_OUT_2))
+			Afe_Set_Reg(AFE_I2S_CON3, u32AudioI2S | 1, AFE_MASK_ALL);
+		SetMemoryPathEnable(Soc_Aud_Digital_Block_I2S_OUT_2, true);
 
 		/* start I2S DAC out */
 		if (GetMemoryPathEnable(Soc_Aud_Digital_Block_I2S_OUT_DAC) ==
