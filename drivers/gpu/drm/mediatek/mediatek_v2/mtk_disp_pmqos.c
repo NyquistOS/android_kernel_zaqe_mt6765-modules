@@ -1192,7 +1192,7 @@ int mtk_disp_set_hrt_bw(struct mtk_drm_crtc *mtk_crtc, unsigned int bw)
 	if (priv->data->mmsys_id == MMSYS_MT6768 ||
 		priv->data->mmsys_id == MMSYS_MT6761 ||
 		priv->data->mmsys_id == MMSYS_MT6765) {
-		DDPMSG("%s: no need to set module hrt bw for legacy!\n", __func__);
+		DDPDBG("%s: no need to set module hrt bw for legacy!\n", __func__);
 	} else if (!priv->data->respective_ostdl)
 		mtk_disp_set_module_hrt(mtk_crtc, bw, NULL, PMQOS_SET_HRT_BW);
 

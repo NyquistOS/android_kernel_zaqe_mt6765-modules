@@ -5,10 +5,7 @@ ifneq ($(filter y m, $(CONFIG_MTK_MME_SUPPORT)),)
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mme
 endif
 
-obj-$(CONFIG_DRM_PANEL_VDO_ICN9951R) += panel-icnl9951r-dsi-vdo-fhdp-1920-1200.o
-obj-$(CONFIG_DRM_PANEL_VDO_JD9366T) += panel-jd9366t-dsi-vdo-hdp-boe-800-1280.o
-obj-$(CONFIG_DRM_PANEL_JD9366TC_DSI_VDO_FHDP_1340_800) += panel-jd9366tc-dsi-vdo-fhdp-1340-800.o
-
+obj-$(CONFIG_DRM_PANEL_ILITEK_ILI9806E) += panel-ilitek-ili9806e.o
 obj-$(CONFIG_DRM_PANEL_NOVATEK_NT35695B_VDO) += panel-nt35695b-auo-vdo.o
 obj-$(CONFIG_DRM_PANEL_NOVATEK_NT35695B_CMD) += panel-nt35695b-auo-cmd.o
 obj-$(CONFIG_DRM_PANEL_NOVATEK_NT36672A_VDO) += panel-nt36672a-rt4801-vdo.o
