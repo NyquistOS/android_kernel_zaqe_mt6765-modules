@@ -16,6 +16,17 @@
 #include "inc/pd_dpm_pdo_select.h"
 #endif	/* CONFIG_USB_POWER_DELIVERY */
 
+#if IS_ENABLED(CONFIG_AW35615_PD)
+#include "aw35615/platform_helpers.h"
+
+static struct aw_tcpm_ops_ptr *aw_tcpm_ops = NULL;
+void tcpm_set_aw_pps_ops(struct aw_tcpm_ops_ptr *pps_ops)
+{
+	aw_tcpm_ops = pps_ops;
+}
+EXPORT_SYMBOL(tcpm_set_aw_pps_ops);
+#endif
+
 
 /* Check status */
 static int tcpm_check_typec_attached(struct tcpc_device *tcpc)
@@ -367,6 +378,20 @@ bool tcpm_inquire_pd_connected(struct tcpc_device *tcpc)
 {
 	struct pd_port *pd_port = &tcpc->pd_port;
 
+#if IS_ENABLED(CONFIG_AW35615_PD)
+	if (true) {
+		int ret;
+
+		ret = aw_tcpm_ops->pd_connected(tcpc);
+		if (ret >= 0) {
+			if (ret)
+				return true;
+			else
+				return false;
+		}
+	}
+#endif
+
 	return pd_port->pe_data.pd_connected;
 }
 EXPORT_SYMBOL(tcpm_inquire_pd_connected);
@@ -413,6 +438,22 @@ EXPORT_SYMBOL(tcpm_inquire_pd_vconn_role);
 uint8_t tcpm_inquire_pd_pe_ready(struct tcpc_device *tcpc)
 {
 	struct pd_port *pd_port = &tcpc->pd_port;
+
+#if IS_ENABLED(CONFIG_AW35615_PD)
+	if (true) {
+		int ret;
+
+		if (aw_tcpm_ops != NULL) {
+			ret = aw_tcpm_ops->pd_pe_ready(tcpc);
+			if (ret >= 0) {
+				if (ret)
+					return true;
+				else
+					return false;
+			}
+		}
+	}
+#endif
 
 	return pd_port->pe_data.pe_ready;
 }
@@ -682,6 +723,22 @@ int tcpm_get_remote_power_cap(struct tcpc_device *tcpc,
 	struct tcpm_power_cap_val cap;
 	int i;
 
+#if IS_ENABLED(CONFIG_AW35615_PD)
+	if (true) {
+		int ret;
+
+		if (aw_tcpm_ops != NULL) {
+			ret = aw_tcpm_ops->get_power_cap(tcpc, remote_cap);
+			if (ret >= 0) {
+				if (ret == 0)
+					return TCPM_SUCCESS;
+				else
+					return TCPM_ERROR_UNKNOWN;
+			}
+		}
+	}
+#endif
+
 	mutex_lock(&pd_port->pd_lock);
 	remote_cap->selected_cap_idx = pd_port->pe_data.selected_cap;
 	remote_cap->nr = pd_port->pe_data.remote_src_cap.nr;
@@ -790,6 +847,22 @@ bool tcpm_inquire_usb_comm(struct tcpc_device *tcpc)
 {
 	struct pd_port *pd_port = &tcpc->pd_port;
 
+#if IS_ENABLED(CONFIG_AW35615_PD)
+	if (true) {
+		int ret;
+
+		if (aw_tcpm_ops != NULL) {
+			ret = aw_tcpm_ops->pd_comm_capable(tcpc);
+			if (ret >= 0) {
+				if (ret)
+					return true;
+				else
+					return false;
+			}
+		}
+	}
+#endif
+
 	return !!(pd_port->pe_data.dpm_flags & DPM_FLAGS_PARTNER_USB_COMM);
 }
 EXPORT_SYMBOL(tcpm_inquire_usb_comm);
@@ -846,6 +919,22 @@ int tcpm_dpm_pd_power_swap(struct tcpc_device *tcpc,
 		.event_id = TCP_DPM_EVT_PR_SWAP_AS_SNK + role,
 	};
 
+#if IS_ENABLED(CONFIG_AW35615_PD)
+	if (true) {
+		int ret;
+
+		if (aw_tcpm_ops != NULL) {
+			ret = aw_tcpm_ops->request_pr_swap(tcpc, role);
+			if (ret >= 0) {
+				if (ret == 0)
+					return TCPM_SUCCESS;
+				else
+					return TCPM_ERROR_UNKNOWN;
+			}
+		}
+	}
+#endif
+
 	return tcpm_put_tcp_dpm_event_cbk1(
 		tcpc, &tcp_event, cb_data, TCPM_BK_PR_SWAP_TOUT);
 }
@@ -857,6 +946,22 @@ int tcpm_dpm_pd_data_swap(struct tcpc_device *tcpc,
 	struct tcp_dpm_event tcp_event = {
 		.event_id = TCP_DPM_EVT_DR_SWAP_AS_UFP + role,
 	};
+
+#if IS_ENABLED(CONFIG_AW35615_PD)
+	if (true) {
+		int ret;
+
+		if (aw_tcpm_ops != NULL) {
+			ret = aw_tcpm_ops->request_dr_swap(tcpc, role);
+			if (ret >= 0) {
+				if (ret == 0)
+					return TCPM_SUCCESS;
+				else
+					return TCPM_ERROR_UNKNOWN;
+			}
+		}
+	}
+#endif
 
 	return tcpm_put_tcp_dpm_event_cbk1(
 		tcpc, &tcp_event, cb_data, TCPM_BK_PD_CMD_TOUT);
@@ -943,6 +1048,32 @@ int tcpm_dpm_pd_request(struct tcpc_device *tcpc,
 		.tcp_dpm_data.pd_req.mv = mv,
 		.tcp_dpm_data.pd_req.ma = ma,
 	};
+
+#if IS_ENABLED(CONFIG_AW35615_PD)
+	if (true) {
+		int ret;
+
+		if (aw_tcpm_ops != NULL) {
+			if (tcpc->pd_port.dpm_charging_policy == DPM_CHARGING_POLICY_PPS) {
+				ret = aw_tcpm_ops->request_apdo(tcpc, (uint16_t)mv, (uint16_t)ma);
+				if (ret >= 0) {
+					if (ret == 0)
+						return TCPM_SUCCESS;
+					else
+						return TCPM_ERROR_UNKNOWN;
+				}
+			} else {
+				ret = aw_tcpm_ops->request_pdo(tcpc, (uint16_t)mv, (uint16_t)ma);
+				if (ret >= 0) {
+					if (ret == 0)
+						return TCPM_SUCCESS;
+					else
+						return TCPM_ERROR_UNKNOWN;
+				}
+			}
+		}
+	}
+#endif
 
 	return tcpm_put_tcp_dpm_event_cbk1(
 		tcpc, &tcp_event, cb_data, TCPM_BK_REQUEST_TOUT);
@@ -1040,6 +1171,22 @@ int tcpm_dpm_pd_get_status(struct tcpc_device *tcpc,
 		.event_id = TCP_DPM_EVT_GET_STATUS,
 	};
 
+#if IS_ENABLED(CONFIG_AW35615_PD)
+	if (true) {
+		int ret;
+
+		if (aw_tcpm_ops != NULL) {
+			ret = aw_tcpm_ops->pd_get_status(tcpc, status);
+			if (ret >= 0) {
+				if (ret == 0)
+					return TCPM_SUCCESS;
+				else
+					return TCPM_ERROR_UNKNOWN;
+			}
+		}
+	}
+#endif
+
 	return tcpm_put_tcp_dpm_event_cbk2(
 		tcpc, &tcp_event, cb_data, TCPM_BK_PD_CMD_TOUT,
 		(uint8_t *) status, PD_SDB_SIZE);
@@ -1066,6 +1213,20 @@ int tcpm_dpm_pd_get_pps_status(struct tcpc_device *tcpc,
 {
 	int ret;
 	struct pd_pps_status_raw pps_status_raw;
+
+#if IS_ENABLED(CONFIG_AW35615_PD)
+	if (true) {
+		if (aw_tcpm_ops != NULL) {
+			ret = aw_tcpm_ops->get_pps_status(tcpc, pps_status);
+			if (ret >= 0) {
+				if (ret == 0)
+					return TCPM_SUCCESS;
+				else
+					return TCPM_ERROR_UNKNOWN;
+			}
+		}
+	}
+#endif
 
 	ret = tcpm_dpm_pd_get_pps_status_raw(
 		tcpc, cb_data, &pps_status_raw);
@@ -1564,10 +1725,29 @@ int tcpm_set_pd_charging_policy(struct tcpc_device *tcpc,
 	};
 
 	struct pd_port *pd_port = &tcpc->pd_port;
+#if IS_ENABLED(CONFIG_AW35615_PD)
+	int ret;
+#endif
 
 	/* PPS should call another function ... */
 	if ((policy & DPM_CHARGING_POLICY_MASK) >= DPM_CHARGING_POLICY_PPS)
 		return TCPM_ERROR_PARAMETER;
+
+#if IS_ENABLED(CONFIG_AW35615_PD)
+	if (true) {
+		pd_port->dpm_charging_policy = policy;
+
+		if (aw_tcpm_ops != NULL) {
+			ret = aw_tcpm_ops->request_pdo(tcpc, 5000, 2000);
+			if (ret >= 0) {
+				if (ret == 0)
+					return TCPM_SUCCESS;
+				else
+					return TCPM_ERROR_UNKNOWN;
+			}
+		}
+	}
+#endif
 
 	mutex_lock(&pd_port->pd_lock);
 	if (pd_port->dpm_charging_policy == policy) {
@@ -1652,10 +1832,28 @@ int tcpm_set_apdo_charging_policy(struct tcpc_device *tcpc,
 	};
 
 	struct pd_port *pd_port = &tcpc->pd_port;
+#if IS_ENABLED(CONFIG_AW35615_PD)
+	int ret;
+#endif
 
 	/* Not PPS should call another function ... */
 	if ((policy & DPM_CHARGING_POLICY_MASK) < DPM_CHARGING_POLICY_PPS)
 		return TCPM_ERROR_PARAMETER;
+
+#if IS_ENABLED(CONFIG_AW35615_PD)
+	if (true) {
+		if (aw_tcpm_ops != NULL) {
+			ret = aw_tcpm_ops->request_apdo(tcpc, (uint16_t)mv, (uint16_t)ma);
+			if (ret >= 0) {
+				pd_port->dpm_charging_policy = policy;
+				if (ret == 0)
+					return TCPM_SUCCESS;
+				else
+					return TCPM_ERROR_UNKNOWN;
+			}
+		}
+	}
+#endif
 
 	mutex_lock(&pd_port->pd_lock);
 	if (!pd_is_source_support_apdo(pd_port)) {
@@ -1684,6 +1882,20 @@ int tcpm_inquire_pd_source_apdo(struct tcpc_device *tcpc,
 	int ret;
 	uint8_t i;
 	struct tcpm_power_cap cap;
+
+#if IS_ENABLED(CONFIG_AW35615_PD)
+	if (true) {
+		if (aw_tcpm_ops != NULL) {
+			ret = aw_tcpm_ops->get_source_apdo(tcpc, apdo_type, cap_i, cap_val);
+			if (ret >= 0) {
+				if (ret == 0)
+					return TCPM_SUCCESS;
+				else
+					return TCPM_ERROR_NOT_FOUND;
+			}
+		}
+	}
+#endif
 
 	ret = tcpm_inquire_pd_source_cap(tcpc, &cap);
 	if (ret != TCPM_SUCCESS)
