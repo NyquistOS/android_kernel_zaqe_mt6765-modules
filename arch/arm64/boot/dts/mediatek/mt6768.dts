@@ -1532,7 +1532,7 @@ transparent_hugepage=never";
 			mtk_gauge: mtk_gauge {
 				compatible = "mediatek,mt6358-gauge";
 				bootmode = <&chosen>;
-				charger = <&mt6370_chg>;
+				charger = <&hl7015_chg>;
 				io-channels = <&pmic_auxadc AUXADC_BAT_TEMP>,
 						<&pmic_auxadc AUXADC_BATADC>,
 						<&pmic_auxadc AUXADC_VBIF>,
@@ -1554,7 +1554,7 @@ transparent_hugepage=never";
 	battery_manager: battery-manager {
 		compatible = "mediatek,battery manager";
 		gauge1 = <&mtk_gauge>;
-		charger = <&mt6370_chg>;
+		charger = <&hl7015_chg>;
 		bootmode = <&chosen>;
 	};
 
@@ -2167,6 +2167,11 @@ transparent_hugepage=never";
 		io-channels = <&auxadc 2>;
 		io-channel-names = "md-channel";
 	};
+		bord_auxadc:bord_auxadc {
+			compatible = "mediatek,bord_auxadc";
+			io-channels = <&auxadc 3>;
+			io-channel-names = "bord-channel";
+		};
 
 	ccci_scp:ccci-scp {
 			compatible = "mediatek,ccci_md_scp";
@@ -3342,7 +3347,7 @@ transparent_hugepage=never";
 			/*conn2ap_sw_irq*/
 			   <GIC_SPI 287 IRQ_TYPE_EDGE_RISING 0>;
 		power-domains = <&scpsys MT6768_POWER_DOMAIN_CONN>;
-		wifi_ant_swap_gpio = <&pio 108 0x0>;
+		//wifi_ant_swap_gpio = <&pio 108 0x0>;
 		memory-region = <&consys_mem>;
 	};
 
@@ -4787,7 +4792,17 @@ transparent_hugepage=never";
 		compatible = "mediatek,flashlight_core";
 	};
 
-	flashlights_mt6370: flashlights_mt6370 {
+	flashlight_dummy: flashlight_dummy {
+		compatible = "mediatek,flashlights_dummy_gpio";
+		decouple = <0>;
+		channel@1 {
+			type = <0>;
+			ct = <0>;
+			part = <0>;
+		};
+	};
+
+	/*flashlights_mt6370: flashlights_mt6370 {
 		compatible = "mediatek,flashlights_mt6370";
 		decouple = <0>;
 		channel@1 {
@@ -4800,7 +4815,7 @@ transparent_hugepage=never";
 			ct = <1>;
 			part = <0>;
 		};
-	};
+	};*/
 
 	camera_af_hw_node: camera_af_hw_node {
 		compatible = "mediatek,camera_af_lens";
@@ -4918,17 +4933,17 @@ transparent_hugepage=never";
 		/* enable_pe_plus; */
 		enable_pd20_reset;
 		power_path_support;
-		max_charger_voltage = <6500000>;
+		max_charger_voltage = <9500000>;
 		fast_charge_voltage = <3000000>;
 
 		/* charging current */
 		usb_charger_current = <500000>;
-		ac_charger_current = <2050000>;
-		ac_charger_input_current = <3200000>;
-		non_std_ac_charger_current = <500000>;
+		ac_charger_current = <2000000>;
+		ac_charger_input_current = <2000000>;
+		non_std_ac_charger_current = <2000000>;
 		charging_host_charger_current = <1500000>;
-		ta_ac_charger_current = <3000000>;
-		pd_charger_current = <500000>;
+		ta_ac_charger_current = <2000000>;
+		pd_charger_current = <2000000>;
 
 		/* battery temperature protection */
 		temp_t4_threshold = <50>;
@@ -4939,7 +4954,7 @@ transparent_hugepage=never";
 	pe: pe {
 		compatible = "mediatek,charger,pe";
 		gauge = <&mtk_gauge>;
-		ta_12v_support;
+		//ta_12v_support;
 		ta_9v_support;
 
 		pe_ichg_level_threshold = <1000000>; /* uA */
@@ -4989,10 +5004,10 @@ transparent_hugepage=never";
 		vsys_watt = <5000000>;
 		ibus_err = <14>;
 
-		pd_stop_battery_soc = <80>;
+		pd_stop_battery_soc = <90>;
 
 		/* single charger */
-		sc_input_current = <3200000>;
+		sc_input_current = <2000000>;
 		sc_charger_current = <3000000>;
 
 		/* dual charger in series*/
@@ -5040,16 +5055,18 @@ transparent_hugepage=never";
 	charger: charger {
 		compatible = "mediatek,charger";
 		gauge = <&mtk_gauge>;
-		charger = <&mt6370_chg>;
+		charger = <&hl7015_chg>;
 		bootmode = <&chosen>;
 		pmic = <&main_pmic>;
+		io-channels = <&pmic_auxadc 2>;
+		io-channel-names = "vcdt";
 
 		algorithm_name = "Basic";
 		charger_configuration= <0>;
 
 		/* common */
-		battery_cv = <4350000>;
-		max_charger_voltage = <6500000>;
+		battery_cv = <4360000>;
+		max_charger_voltage = <9600000>;
 		min_charger_voltage = <4600000>;
 
 		/* sw jeita */
@@ -5060,8 +5077,8 @@ transparent_hugepage=never";
 		jeita_temp_t1_to_t2_cv = <4240000>;
 		jeita_temp_t0_to_t1_cv = <4040000>;
 		jeita_temp_below_t0_cv = <4040000>;
-		temp_t4_thres = <50>;
-		temp_t4_thres_minus_x_degree = <47>;
+		temp_t4_thres = <55>;
+		temp_t4_thres_minus_x_degree = <53>;
 		temp_t3_thres = <45>;
 		temp_t3_thres_minus_x_degree = <39>;
 		temp_t2_thres = <10>;
@@ -5076,17 +5093,17 @@ transparent_hugepage=never";
 		enable_min_charge_temp;
 		min_charge_temp = <0>;
 		min_charge_temp_plus_x_degree = <6>;
-		max_charge_temp = <50>;
-		max_charge_temp_minus_x_degree = <47>;
+		max_charge_temp = <56>;
+		max_charge_temp_minus_x_degree = <53>;
 
 		/* charging current */
 		usb_charger_current = <500000>;
-		ac_charger_current = <2050000>;
-		ac_charger_input_current = <3200000>;
+		ac_charger_current = <3000000>;
+		ac_charger_input_current = <2000000>;
 		charging_host_charger_current = <1500000>;
 
 		/* dynamic mivr */
-		enable_dynamic_mivr;
+		//enable_dynamic_mivr;
 		min_charger_voltage_1 = <4400000>;
 		min_charger_voltage_2 = <4200000>;
 		max_dmivr_charger_current = <1800000>;
@@ -5100,7 +5117,7 @@ transparent_hugepage=never";
 		nr-port = <1>;
 		chg-name-port0 = "primary_chg";
 		bc12-sel-port0 = <MTK_CTD_BY_SUBPMIC>;
-		bc12-psy-port0 = <&mt6370_chg>;
+		bc12-psy-port0 = <&hl7015_chg>;
 
 	};
 
@@ -5111,12 +5128,12 @@ transparent_hugepage=never";
 
 	extcon_usb: extcon_usb {
 		compatible = "mediatek,extcon-usb";
-		charger = <&mt6370_chg>;
-		vbus-supply = <&otg_vbus>;
+		charger = <&hl7015_chg>;
+		vbus-supply = <&hl7015_otg_vbus>;
 		vbus-voltage = <5000000>;
-		vbus-current = <1800000>;
+		vbus-current = <3000000>;
 		tcpc = "type_c_port0";
-		mediatek,bypss-typec-sink = <1>;
+		//mediatek,bypss-typec-sink = <1>;
 		mediatek,u2;
 		port {
 			usb_role: endpoint@0 {
@@ -5414,6 +5431,28 @@ transparent_hugepage=never";
 	};
 };
 
+&i2c7 {
+	hl7015_chg: hl7015_chg@6b {
+		compatible = "mediatek,hl7015_chg";
+		reg = <0x6b>;
+		status = "okay";
+		irq-gpio = <&pio 20 0>;
+		chg-en-gpio = <&pio 166 0>;
+
+		charger_name = "primary_chg";
+		bc12_active = <1>;
+
+		hl7015_otg_vbus: otg {
+				regulator-compatible = "hl7015,usb-otg-vbus";
+				regulator-name = "usb-otg-vbus";
+				regulator-min-microvolt = <4850000>;
+				regulator-max-microvolt = <5500000>;
+				regulator-min-microamp = <500000>;
+				regulator-max-microamp = <2400000>;
+		};
+	};
+};
+
 &pio {
 	aud_clk_mosi_off: aud_clk_mosi_off {
 		pins_cmd0_dat {
@@ -5611,17 +5650,17 @@ transparent_hugepage=never";
 #include "mediatek/mt6358_6768.dtsi"
 #include "mediatek/cust_mt6768_msdc.dtsi"
 #include "mediatek/bat_setting/mt6768_battery_prop.dtsi"
-#include "mediatek/mt6370.dtsi"
+//#include "mediatek/mt6370.dtsi"
 #include "mediatek/trusty.dtsi"
 
 &hypervisor {
 	status = "okay";
 };
 
-&mt6370_backlight {
+/*&mt6370_backlight {
 	compatible = "mediatek,mt6372-backlight";
 	default-brightness = <4096>;
-};
+};*/
 
 /* regulator always on for GKI test */
 &mt_pmic_vdram1_buck_reg {
