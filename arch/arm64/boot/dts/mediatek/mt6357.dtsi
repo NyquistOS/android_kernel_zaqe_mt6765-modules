@@ -28,7 +28,20 @@
 		headset-mode-setting = <0x500 0x500 1 0x1f0 0x800 0x800 0x20 0x44>;
 		accdet-plugout-debounce = <1>;
 		/*1:ACC mode, 2:low cost without in bias, 6:low cost with in bias*/
-		accdet-mic-mode = <1>;
+		/*
+		 * Stock runs mode 2. Verified against the stock firmware dump:
+		 * boot_a.dts:1112 sets accdet-mic-mode = <0x02> on the REAL node
+		 * (/pwrap/main_pmic/pmic_accdet). The DTBO's fragment@8, which
+		 * says <0x01>, targets the DEAD STUB node /accdet (compatible
+		 * "mediatek,pmic-accdet" -- binds no driver, 0 hits in the stock
+		 * kernel), so it never applies. An earlier comment here claimed
+		 * the overlay wins; that was wrong.
+		 *
+		 * Our mode-2 write matches stock's byte for byte: both set
+		 * AUDENC_ANA_CON10 (0x219c) |= 0x887 (RG_ACCDET_MODE_ANA11_MODE2
+		 * in mt6357.h; mode 1 = 0x807).
+		 */
+		accdet-mic-mode = <2>;
 		/* eint_level_trigger: 8,LEVEL_LOW(DEF) ;4,LV_HIGH;others,LV_LOW */
 		headset-eint-level-pol = <8>;
 		/*0--MD_MAX--UP_MAX--DW_MAX*/

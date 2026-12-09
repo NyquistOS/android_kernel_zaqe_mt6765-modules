@@ -1606,7 +1606,15 @@ pwrap: pwrap@1000d000 {
 		interrupts = <GIC_SPI 180 IRQ_TYPE_EDGE_RISING 0>;
 		mediatek,key-debounce-ms = <1024>;
 		mediatek,hw-map-num = <72>;
-		mediatek,hw-init-map = <114 0 0 0 0 0 0 0 0 0 0 0 0
+		/*
+		 * P30 media buttons on the keypad matrix (KPROW0 internal):
+		 * index0 = KPCOL0 (GPIO93) = KEY_PREVIOUSSONG(165),
+		 * index1 = KPCOL1 (GPIO94) = KEY_NEXTSONG(163).
+		 * Real media keycodes -> default Generic.kl maps to MEDIA_*,
+		 * so no custom keylayout and no clash with the volume wheel.
+		 * Swap 165/163 if prev/next come out reversed on the device.
+		 */
+		mediatek,hw-init-map = <165 163 0 0 0 0 0 0 0 0 0 0 0
 					0 0 0 0 0 0 0 0 0 0 0 0 0 0
 					0 0 0 0 0 0 0 0 0 0 0 0 0 0
 					0 0 0 0 0 0 0 0 0 0 0 0 0 0
@@ -1629,10 +1637,6 @@ pwrap: pwrap@1000d000 {
 
 	touch: touch {
 		compatible = "goodix,touch";
-	};
-
-	goodix_fp: fingerprint {
-		compatible = "mediatek,goodix-fp";
 	};
 
 	topmisc@10011000 {
@@ -4438,7 +4442,7 @@ pwrap: pwrap@1000d000 {
 	extcon_usb: extcon_usb {
 		compatible = "mediatek,extcon-usb";
 		charger = <&mtk_charger_type>;
-		vbus-supply = <&otg_vbus>;
+		/*vbus-supply = <&otg_vbus>;*/
 		vbus-voltage = <5000000>;
 		vbus-current = <1800000>;
 		dev-conn = <&usb>;
@@ -4452,19 +4456,8 @@ pwrap: pwrap@1000d000 {
 		};
 	};
 
-	rt9465_slave_chr: rt9465_slave_chr {
-		compatible = "richtek,rt9465";
-		status = "disabled";
-	};
-
 	rt-pd-manager {
 		compatible = "mediatek,rt-pd-manager";
-	};
-
-	subpmic_pmu_eint: mt6370_pmu_eint {
-	};
-
-	tcpc_pd: mt6370_pd_eint {
 	};
 
 	irtx_pwm:irtx_pwm {
@@ -4477,7 +4470,6 @@ pwrap: pwrap@1000d000 {
 		compatible = "simple-bus";
 		/* reserved for overlay by odm */
 	};
-
 
 	memory_ssmr_features: memory-ssmr-features {
 		compatible = "mediatek,memory-ssmr-features";
@@ -4765,14 +4757,7 @@ pwrap: pwrap@1000d000 {
 #include "mediatek/mt6357.dtsi"
 #include "mediatek/bat_setting/mt6765_battery_prop.dtsi"
 #include "mediatek/mt6765-disable-unused.dtsi"
-#include "mediatek/mt6370.dtsi"
-#include "mediatek/rt9471.dtsi"
 #include "mediatek/trusty.dtsi"
-
-&mt6370_backlight {
-	compatible = "mediatek,mt6372-backlight";
-	default-brightness = <4096>;
-};
 
 /* regulator always on for GKI test */
 &mt_pmic_vaud28_ldo_reg {
@@ -4783,19 +4768,4 @@ pwrap: pwrap@1000d000 {
 /* for md pmic voltage setting*/
 	md-vmodem-supply = <&mt_pmic_vmodem_buck_reg>;
 	md-vmodem = <800000 800000>;
-};
-
-&mt6370_chg {
-	charger = <&mtk_charger_type>; /*mt6370 get online status*/
-	charger-name = "mt6370-charger";
-
-};
-
-&mtk_charger_type {
-	charger = <&mt6370_chg>; /*mt6357 get charger status*/
-};
-
-
-&mt6370 {
-	interrupts = <11 IRQ_TYPE_LEVEL_LOW 11 0>;
 };

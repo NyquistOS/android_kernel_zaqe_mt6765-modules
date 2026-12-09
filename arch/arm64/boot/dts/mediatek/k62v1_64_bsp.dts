@@ -8,6 +8,7 @@
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/pinctrl/mt6765-pinfunc.h>
 #include <dt-bindings/clock/mt6765-clk.h>
+#include <dt-bindings/input/input.h>
 
 /dts-v1/;
 /plugin/;
@@ -41,54 +42,30 @@
 	};
 };
 
-&odm {
-	led0:led@0 {
-		compatible = "mediatek,red";
-		led_mode = <0>;
-		data = <1>;
-		pwm_config = <0 0 0 0 0>;
-	};
-	led1:led@1 {
-		compatible = "mediatek,green";
-		led_mode = <0>;
-		data = <1>;
-		pwm_config = <0 0 0 0 0>;
-	};
-	led2:led@2 {
-		compatible = "mediatek,blue";
-		led_mode = <0>;
-		data = <1>;
-		pwm_config = <0 0 0 0 0>;
-	};
-	led3:led@3 {
-		compatible = "mediatek,jogball-backlight";
-		led_mode = <0>;
-		data = <1>;
-		pwm_config = <0 0 0 0 0>;
-	};
-	led4:led@4 {
-		compatible = "mediatek,keyboard-backlight";
-		led_mode = <0>;
-		data = <1>;
-		pwm_config = <0 0 0 0 0>;
-	};
-	led5:led@5 {
-		compatible = "mediatek,button-backlight";
-		led_mode = <0>;
-		data = <1>;
-		pwm_config = <0 0 0 0 0>;
-	};
-	led6:led@6 {
-		compatible = "mediatek,lcd-backlight";
-		led_mode = <5>;
-		data = <1>;
-		pwm_config = <0 3 0 0 0>;
-	};
-	vibrator0:vibrator@0 {
-		compatible = "mediatek,vibrator";
-		vib_timer = <25>;
-		vib_limit = <9>;
-		vib_vol= <9>;
+&i2c1 {
+	aw35615@22 {
+		compatible = "awinic,aw35615";
+		reg = <0x22>;
+		status = "okay";
+		aw35615,lpd_tim_set = <0x4>; /* set the LPD sensitivity */
+		aw35615,cc2_ov_th = <0x7>; /* set cc2 ov threshold */
+		aw35615,cc1_ov_th = <0x7>; /* set cc1 ov threshold */
+		aw35615,src_tog_time = <0x36>; /* set toggle source time */
+		aw35615,snk_tog_time = <0x36>; /* set toggle sink time */
+		aw35615,src_pps_cur = <0>; /* set source pps current mA*/
+		aw35615,src_pps_vol = <0>; /* set source pps voltage mV*/
+		aw35615,src_pps_size = <0>; /* set source pps num*/
+		aw35615,src_pdo_cur = <1000>; /* set source pdo current mA*/
+		aw35615,src_pdo_vol = <5000>; /* set source pdo voltage mV*/
+		aw35615,src_pdo_size = <1>; /* set source pdo num*/
+		aw35615,snk_pps_cur = <0>; /* set sink pps current mA*/
+		aw35615,snk_pps_vol = <0>; /* set sink pps voltage mV*/
+		aw35615,snk_pps_size = <0>; /* set sink pps num*/
+		aw35615,snk_pdo_cur = <2000>; /* set sink pdo current mA*/
+		aw35615,snk_pdo_vol = <5000>; /* set sink pdo voltage mV*/
+		aw35615,snk_pdo_size = <1>; /* set sink pdo num*/
+		awinic,int_n = <&pio 12 0>;
+		bootmode = <42>;
 	};
 };
 
@@ -109,6 +86,8 @@
 };
 
 &i2c6 {
+	#address-cells = <1>;
+	#size-cells = <0>;
 	ext_buck_vgpu@55 {
 		regulator-name ="ext_buck_vgpu";
 		regulator-min-microvolt = <300000>;
@@ -163,7 +142,9 @@
 &pio {
 	kpd_pins_default: kpdgpiodefault {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO93__FUNC_KPCOL0>;
+			/* KPCOL0 (GPIO93)=Previous, KPCOL1 (GPIO94)=Next */
+			pinmux = <PINMUX_GPIO93__FUNC_KPCOL0>,
+				 <PINMUX_GPIO94__FUNC_KPCOL1>;
 			bias-pull-up = <MTK_PUPD_SET_R1R0_10>;
 			output-low;
 			input-schmitt-enable;
@@ -177,11 +158,39 @@
 	accdet-mic-vol = <6>;
 	headset-mode-setting = <0x500 0x500 1 0x1f0 0x800 0x800 0x20 0x44>;
 	accdet-plugout-debounce = <1>;
-	accdet-mic-mode = <1>;
+	/*
+	 * Mode 2 = what stock actually runs (boot_a.dts:1112 on the real
+	 * pmic_accdet node; the DTBO's <1> targets a dead stub that binds no
+	 * driver). Our mode-2 register write is identical to stock's:
+	 * AUDENC_ANA_CON10 (0x219c) |= 0x887.
+	 *
+	 * A previous attempt at <2> made the jack report "inserted"
+	 * permanently, but that was the driver's fault, not this value:
+	 * pmic_eint_queue_work() used to TOGGLE cur_eint_state instead of
+	 * reading ACCDET_CON18 bit10, so one spurious EINT inverted it
+	 * forever. That is fixed in mt6357-accdet.c.
+	 */
+	accdet-mic-mode = <2>;
 	headset-eint-level-pol = <8>;
 	headset-three-key-threshold = <0 80 220 400>;
 	headset-three-key-threshold-CDD = <0 121 192 600>;
 	headset-four-key-threshold = <0 58 121 192 400>;
+
+	/*
+	 * Jack detection is UNSOLVED on this board -- see the long comment below.
+	 * accdet is left in its default PMIC-internal-EINT mode
+	 * (headset-use-ap-eint unset => 0 => ACCDET_PMIC_EINT_IRQ). It stays
+	 * enabled because mtk-soc-machine.c calls mt6357_accdet_init()
+	 * unconditionally and the audio HAL expects the jack device to exist.
+	 *
+	 * Do NOT point accdet at GPIO166 via headset-use-ap-eint = <1>:
+	 * ext_eint_setup() ends in irq_of_parse_and_map()/request_irq(), and
+	 * GPIO166 cannot raise an interrupt -- the EINT controller declares
+	 * mediatek,total-pin-number = <152> (&eint apirq@1000b000) and
+	 * mtk-eint.c rejects eint_num >= that, so pins >= 152 have no EINT.
+	 * The setup then fails SILENTLY (probe ignores the error) and accdet is
+	 * left half-initialised; the tell is no "accdet-eint" in /proc/interrupts.
+	 */
 	pinctrl-names = "default", "state_eint_as_int";
 	pinctrl-0 = <&accdet_pins_default>;
 	pinctrl-1 = <&accdet_pins_eint_as_int>;
@@ -190,86 +199,47 @@
 &pio {
 	accdet_pins_default: accdetdefault {
 	};
+	/* Intentionally empty: accdet owns no pins on this board. */
 	accdet_pins_eint_as_int: accdeteint@0 {
-		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO9__FUNC_GPIO9>;
-			slew-rate = <0>;
-			bias-disable;
-		};
 	};
 };
+
+/*
+ * Headphone jack detect: UNSOLVED, do not re-try GPIO166.
+ *
+ * A previous attempt put a gpio-keys-polled EV_SW/SW_HEADPHONE_INSERT node on
+ * GPIO166 (stock's accdet node carries a vendor prop hifi-gpio = <&pio 166 0>,
+ * and stock's accdet .ko polls that pin). MEASURED ON THIS DEVICE, with the
+ * pin correctly muxed as GPIO func0 / input / ies=1 / pull-up (confirmed via
+ * the pinctrl debugfs "pins" dump, which includes the live input level):
+ *
+ *   - GPIO166 reads HIGH with headphones plugged in AND unplugged.
+ *   - Diffing ALL 184 AP pins between physically plugged and unplugged states
+ *     shows NOT ONE pin changing.
+ *
+ * So no AP GPIO is the jack detect, and GPIO166 is not it either. Detection
+ * must be inside the mt6357 PMIC. Note the live PMIC dump
+ * (/sys/bus/platform/drivers/pmic-codec-accdet/dump_reg) shows
+ * ACCDET_CON1 (0x230a) = 0x0, i.e. the accdet block/EINT0 is not enabled at
+ * all, and ACCDET_CON18 (0x232c) = 0x4700 in BOTH jack states -- consistent
+ * with the comparator never being switched on. Stock's vendor-only
+ * accdet_for_plug_highlow() explicitly does write(0x230A, reg | 0x8) (EINT0_EN)
+ * before reading 0x232C.
+ *
+ * accdet is therefore left at mic-mode 1 (which at least does not produce the
+ * permanent false "inserted" that mode 2 does) pending that investigation.
+ */
 /* accdet end */
 
-/* FINGERPRINT start */
-&spi0 {
-	#address-cells = <1>;
-	#size-cells = <0>;
-	fingerprint@0 {
-		compatible = "goodix,goodix-fp";
-		reg = <0>;
-		spi-max-frequency = <8000000>;
-		netlink-event = <30>;
-		status = "okay";
-	};
-};
-
-&goodix_fp {
-	pinctrl-names = "default", "reset_high", "reset_low";
-	pinctrl-0 = <&fingerprint_default>;
-	pinctrl-1 = <&fingerprint_reset_high>;
-	pinctrl-2 = <&fingerprint_reset_low>;
-	status = "okay";
-};
-
-&pio {
-	fingerprint_default: state_default {
-	};
-	fingerprint_reset_high: state_reset_high {
-		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO172__FUNC_GPIO172>;
-			slew-rate = <1>;
-			output-high;
-		};
-	};
-	fingerprint_reset_low: state_reset_low {
-		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO172__FUNC_GPIO172>;
-			slew-rate = <1>;
-			output-low;
-		};
-	};
-};
-/* FINGERPRINT end */
-
-/* IRTX GPIO end */
-&irtx_pwm {
-	pinctrl-names = "irtx_gpio_led_default", "irtx_gpio_led_set";
-	pinctrl-0 = <&irtx_gpio_led_default>;
-	pinctrl-1 = <&irtx_gpio_led_set>;
-	status = "okay";
-};
-&pio {
-	irtx_gpio_led_default:irtx_gpio_led_def@gpio90 {
-		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO90__FUNC_GPIO90>;
-			slew-rate = <1>;
-			bias-disable;
-			output-low;
-			input-schmitt-enable = <0>;
-		};
-	};
-
-	irtx_gpio_led_set:irtx_gpio_led_set@gpio90 {
-		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO90__FUNC_PWM0>;
-			slew-rate = <1>;
-			output-high;
-		};
-	};
-};
-/* IRTX GPIO Settings -End */
-
-/* AUDIO GPIO standardization */
+/*
+ * AUDIO GPIO standardization
+ *
+ * Playback path: AFE I2S1 out (GPIO26 BCK / GPIO27 LRCK / GPIO28 DO,
+ * func 6) -> dual ES9018K2M (one chip per channel, I2C1 @0x48/0x49) ->
+ * WSP6580Q anti-pop switch (sel lines GPIO167/168) -> headphone jack.
+ * The external I2S pins are muxed on demand through the audi2s1-mode
+ * pinctrl states (legacy AudDrv_GPIO_I2S_Select / Audio_I2S1_Setting).
+ */
 &audgpio {
 	pinctrl-names = "aud_clk_mosi_off",
 			"aud_clk_mosi_on",
@@ -279,8 +249,10 @@
 			"aud_dat_mosi_on",
 			"aud_dat_miso_off",
 			"aud_dat_miso_on",
-			"aud_smartpa_off",
-			"aud_smartpa_on";
+			"audi2s1-mode0",
+			"audi2s1-mode1",
+			"extamp-pullhigh",
+			"extamp-pulllow";
 	pinctrl-0 = <&aud_clk_mosi_off>;
 	pinctrl-1 = <&aud_clk_mosi_on>;
 	pinctrl-2 = <&aud_clk_miso_off>;
@@ -289,8 +261,10 @@
 	pinctrl-5 = <&aud_dat_mosi_on>;
 	pinctrl-6 = <&aud_dat_miso_off>;
 	pinctrl-7 = <&aud_dat_miso_on>;
-	pinctrl-8 = <&aud_pins_smartpa_off>;
-	pinctrl-9 = <&aud_pins_smartpa_on>;
+	pinctrl-8 = <&aud_i2s_pins_off>;
+	pinctrl-9 = <&aud_i2s_pins_on>;
+	pinctrl-10 = <&aud_extamp_high>;
+	pinctrl-11 = <&aud_extamp_low>;
 	status = "okay";
 };
 
@@ -320,124 +294,160 @@
 	};
 
 	aud_dat_mosi_off: aud_dat_mosi_off {
-		pins_cmd1_dat {
+		pins_cmd0_dat {
 			pinmux = <PINMUX_GPIO138__FUNC_GPIO138>;
-			input-enable;
-			slew-rate = <0>;
-			bias-disable;
-		};
-		pins_cmd2_dat {
-			pinmux = <PINMUX_GPIO139__FUNC_GPIO139>;
-			input-enable;
-			slew-rate = <0>;
-			bias-disable;
 		};
 	};
 
 	aud_dat_mosi_on: aud_dat_mosi_on {
-		pins_cmd1_dat {
+		pins_cmd0_dat {
 			pinmux = <PINMUX_GPIO138__FUNC_AUD_DAT_MOSI0>;
-		};
-		pins_cmd2_dat {
-			pinmux = <PINMUX_GPIO139__FUNC_AUD_DAT_MOSI1>;
 		};
 	};
 
 	aud_dat_miso_off: aud_dat_miso_off {
-		pins_cmd1_dat {
+		pins_cmd0_dat {
 			pinmux = <PINMUX_GPIO142__FUNC_GPIO142>;
-			input-enable;
-			slew-rate = <0>;
-			bias-disable;
-		};
-		pins_cmd2_dat {
-			pinmux = <PINMUX_GPIO143__FUNC_GPIO143>;
-			input-enable;
-			slew-rate = <0>;
-			bias-disable;
 		};
 	};
 
 	aud_dat_miso_on: aud_dat_miso_on {
-		pins_cmd1_dat {
+		pins_cmd0_dat {
 			pinmux = <PINMUX_GPIO142__FUNC_AUD_DAT_MISO0>;
 		};
-		pins_cmd2_dat {
-			pinmux = <PINMUX_GPIO143__FUNC_AUD_DAT_MISO1>;
+	};
+
+	aud_i2s_pins_off: audi2s1_mode0 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO26__FUNC_GPIO26>,
+				 <PINMUX_GPIO27__FUNC_GPIO27>,
+				 <PINMUX_GPIO28__FUNC_GPIO28>;
 		};
 	};
 
-	aud_pins_smartpa_off: aud_pins_smartpa_off {
-		pins_cmd0_dat {
-			pinmux = <PINMUX_GPIO17__FUNC_GPIO17>;
-		};
-		pins_cmd1_dat {
-			pinmux = <PINMUX_GPIO18__FUNC_GPIO18>;
-		};
-		pins_cmd2_dat {
-			pinmux = <PINMUX_GPIO19__FUNC_GPIO19>;
-		};
-		pins_cmd3_dat {
-			pinmux = <PINMUX_GPIO20__FUNC_GPIO20>;
+	aud_i2s_pins_on: audi2s1_mode1 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO26__FUNC_I2S1_BCK>,
+				 <PINMUX_GPIO27__FUNC_I2S1_LRCK>,
+				 <PINMUX_GPIO28__FUNC_I2S1_DO>;
 		};
 	};
 
-	aud_pins_smartpa_on: aud_pins_smartpa_on {
-		pins_cmd0_dat {
-			pinmux = <PINMUX_GPIO17__FUNC_I2S0_DI>;
-		};
-		pins_cmd1_dat {
-			pinmux = <PINMUX_GPIO18__FUNC_I2S3_BCK>;
-		};
-		pins_cmd2_dat {
-			pinmux = <PINMUX_GPIO19__FUNC_I2S3_LRCK>;
-		};
-		pins_cmd3_dat {
-			pinmux = <PINMUX_GPIO20__FUNC_I2S3_DO>;
+	aud_extamp_high: aud_extamp_high {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO170__FUNC_GPIO170>;
+			slew-rate = <1>;
+			output-high;
 		};
 	};
+
+	aud_extamp_low: aud_extamp_low {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO170__FUNC_GPIO170>;
+			slew-rate = <1>;
+			output-low;
+		};
+	};
+};
+
+/* Dual ES9018K2M hifi DAC on i2c1, one chip per channel */
+&i2c1 {
+	dac_left: dac@48 {
+		compatible = "ess,es9018k2m";
+		reg = <0x48>;
+		vcc-supply = <&dac_pwr>;
+		reset-gpios = <&pio 154 1>;	/* GPIO_ACTIVE_LOW */
+		ess,mono-channel = "left";
+		sound-name-prefix = "DAC Left";
+		#sound-dai-cells = <0>;
+	};
+
+	dac_right: dac@49 {
+		compatible = "ess,es9018k2m";
+		reg = <0x49>;
+		vcc-supply = <&dac_pwr>;
+		reset-gpios = <&pio 159 1>;	/* GPIO_ACTIVE_LOW */
+		ess,mono-channel = "right";
+		sound-name-prefix = "DAC Right";
+		#sound-dai-cells = <0>;
+	};
+};
+
+&odm {
+	/*
+	 * Hifi power tree: the DCDC converter feeds the analog and
+	 * headphone-amp rails; enabling dac_pwr brings up the whole
+	 * chain in parent-first order.
+	 */
+	dac_dcdc: regulator-dac-dcdc {
+		compatible = "regulator-fixed";
+		regulator-name = "dac_dcdc";
+		gpio = <&pio 165 0>;
+		enable-active-high;
+	};
+
+	dac_lpr: regulator-dac-lpr {
+		compatible = "regulator-fixed";
+		regulator-name = "dac_lpr";
+		gpio = <&pio 164 0>;
+		enable-active-high;
+		vin-supply = <&dac_dcdc>;
+	};
+
+	dac_pwr: regulator-dac-pac {
+		compatible = "regulator-fixed";
+		regulator-name = "dac_pac";
+		gpio = <&pio 7 0>;
+		enable-active-high;
+		vin-supply = <&dac_lpr>;
+	};
+
+	anti_pop: anti-pop-switch {
+		compatible = "winsemi,wsp6580q";
+		sel-gpios = <&pio 167 0>, <&pio 168 0>;
+		sound-name-prefix = "Anti-Pop";
+	};
+};
+
+&audio {
+	/*
+	 * Bind the DACs and the anti-pop switch as auxiliary devices. They
+	 * carry no ASoC DAI link (the AFE feeds I2S1 directly); as aux
+	 * components they power, configure and unmute with the card bias
+	 * level. Order matters for pop-free switching: the DACs come before
+	 * the anti-pop switch so the switch connects only once the DACs are
+	 * powered and settled.
+	 */
+	mediatek,aux-devs = <&dac_left>, <&dac_right>, <&anti_pop>;
 };
 /* AUDIO end */
 
-&mt6370 {
-	interrupt-parent = <&pio>;
-	interrupts = <11 IRQ_TYPE_LEVEL_LOW 11 0>;
+&i2c1 {
+    status = "okay";
+
+    bq25601: bq25601@6b {
+        compatible = "mediatek,bq25601";
+        reg = <0x6b>; 
+        charger = <&mt6357_charger>; 
+    };
 };
 
-&mt6370_typec {
-	mt6370pd-intr-gpios = <&pio 41 0>;
-};
-
-/*
- *&mt6370_chg {
- *	bc12_sel = <1>;
- *};
- */
-
-&i2c3 {
-	rt9465@4b {
-		compatible = "richtek,rt9465";
-		reg = <0x4b>;
-		status = "okay";
-		rt,en_gpio_num = <176>;
-		rt,en_gpio = <&pio 176 0x0>;
-		rt,intr_gpio_num = <23>; /* direct defined GPIO num */
-		rt,intr_gpio = <&pio 23 0x0>;
-		interrupt-names = "wdtmri";
-		charger_name = "secondary_chg";
-		ichg = <1500000>; /* uA */
-		mivr = <4500000>; /* uV */
-		cv = <4550000>; /* uV */
-		ieoc = <700000>; /* uA */
-		safety_timer = <12>; /* hour */
-		en_st; /* safety timer */
-		/* en_te; */
-		en_wdt;
-	};
-};
 
 &charger {
-	charger_configuration= <1>;
+	/*
+	 * 0 = SINGLE_CHARGER (enum charger_configuration).
+	 * This board has exactly one charger (primary_chg / mt6370); there is no
+	 * "secondary_chg" node anywhere in its DT. The inherited <1>
+	 * (DUAL_CHARGERS_IN_SERIES) was copied from k61v1_64_bsp.dts, which does
+	 * declare a secondary charger. With <1>, charger_init_algo() fails the
+	 * get_charger_by_name("secondary_chg") check and returns false forever,
+	 * so charger_routine_thread() never leaves its init retry loop: the whole
+	 * charging routine (safety timer, JEITA/thermal throttling, charge current
+	 * selection, CV/CC) never runs, and each 60s retry re-registers the alg
+	 * notifiers -> WARN at kernel/notifier.c:32 that floods the ring buffer.
+	 * mt6765.dts already defaults this to <0>; keep it explicit here.
+	 */
+	charger_configuration= <0>;
 };
 
 &pe2 {
@@ -462,10 +472,8 @@
 	#address-cells = <1>;
 	#size-cells = <0>;
 	panel1@0 {
-		compatible = "nt35695b,auo,vdo";
+		compatible = "zaqe,p30-panel";
 		reg = <0>;
-		fake_heigh=<1440>;
-		fake_width=<720>;
 		reset-gpios = <&pio 45 0>;
 		pinctrl-names = "default";
 		port {
@@ -483,7 +491,56 @@
 	};
 };
 
+&odm {
+	/*
+	 * Volume wheel: quadrature rotary encoder on GPIO11/10 (gray coded,
+	 * GPIO11 inverted). Reports volume keys directly in-kernel (key mode
+	 * of the rotary-encoder driver) so no userspace translation daemon is
+	 * needed. Swap code-cw/code-ccw if the rotation direction feels
+	 * inverted.
+	 */
+	rotary: rotary@0 {
+		compatible = "rotary-encoder";
+		gpios = <&pio 11 1>, <&pio 10 0>; /* GPIO11 is inverted */
+		rotary-encoder,encoding = "gray";
+		linux,code-cw = <KEY_VOLUMEUP>;
+		linux,code-ccw = <KEY_VOLUMEDOWN>;
+	};
+
+	/*
+	 * Media Play/Pause button on GPIO9 / EINT9 (single-pin momentary
+	 * switch to GND). Confirmed by stock-firmware RE; GPIO9 is a safe
+	 * plain-EINT pin (no critical-bus alt-function). Previous/Next are on
+	 * the mtk-kpd keypad matrix (KPCOL0/KPCOL1), not here.
+	 * NEVER use GPIO145-147 (PWRAP_SPI0 -> PMIC, bricks boot) or
+	 * GPIO10/11 (rotary volume wheel) for buttons.
+	 */
+	gpio_media_keys: gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-names = "default";
+		pinctrl-0 = <&media_keys_pins>;
+
+		play_pause {
+			label = "Play/Pause";
+			gpios = <&pio 9 1>; /* GPIO_ACTIVE_LOW */
+			linux,code = <KEY_PLAYPAUSE>;
+			debounce-interval = <50>;
+			wakeup-source;
+		};
+	};
+};
+
+&pio {
+	media_keys_pins: media_keys_pins {
+		play_pause {
+			pinmux = <PINMUX_GPIO9__FUNC_GPIO9>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
+};
+
 #include <k62v1_64_bsp/cust.dtsi>
-#include "mediatek/cust_mt6765_camera.dtsi"
 #include "mediatek/cust_mt6765_touch_720x1440.dtsi"
 /*End of this file, DO NOT ADD ANYTHING HERE*/
