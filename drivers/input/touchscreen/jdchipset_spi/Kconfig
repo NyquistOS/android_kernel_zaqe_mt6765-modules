@@ -1,0 +1,17 @@
+#
+# Jadard Touchscreen driver configuration
+#
+
+config TOUCHSCREEN_JADARD_MODULE
+	tristate "Jadard chipset module fuction"
+	depends on TOUCHSCREEN_JADARD_CHIPSET
+	help
+	  This switch whether to compile into a kernel module.
+
+config TOUCHSCREEN_JADARD_IC_JD9366T
+	tristate "Jadard chipset of JD9366T"
+	depends on TOUCHSCREEN_JADARD_CHIPSET
+	help
+	  This enables support for Jadard chipset of JD9366T.
+
+
