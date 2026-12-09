@@ -3677,7 +3677,12 @@ static int krtatm_thread(void *arg)
 			/* To confirm if krtatm kthread is really running. */
 			if (krtatm_curr_maxtj >= 100000 ||
 			(krtatm_curr_maxtj - krtatm_prev_maxtj >= 20000)) {
-				tscpu_warn("%s c %d p %d cl %d gl %d s %d\n",
+				/* liveness/debug log; was tscpu_warn (pr_notice/
+				 * pr_info) firing at ~60Hz whenever maxtj >= 100C
+				 * (e.g. heavy load / dexopt) -> huge dmesg spam.
+				 * Demoted to pr_debug; throttling itself unchanged.
+				 */
+				pr_debug(TSCPU_LOG_TAG "%s c %d p %d cl %d gl %d s %d\n",
 				__func__, krtatm_curr_maxtj,
 				krtatm_prev_maxtj,
 				adaptive_cpu_power_limit,

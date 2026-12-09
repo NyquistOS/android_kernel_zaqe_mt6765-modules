@@ -330,7 +330,16 @@ EXPORT_SYMBOL(get_thermal_slope_intercept);
 /* chip dependent */
 static int get_thermal_calibration_data(struct platform_device *pdev, __u32 *data)
 {
-	char cell_name[25] = "thermal-calibration-data";
+	/*
+	 * The MT6765 therm_ctrl node in DT exposes the CPU thermal calibration
+	 * eFuse as nvmem cell "thermal_efuse_cell" (mt6765.dts: segment@190).
+	 * The v3 driver previously requested "thermal-calibration-data", a name
+	 * that does not exist on this platform, so nvmem_cell_get() failed and
+	 * the calibration fell back to a garbage (0xFFFFFFFF) parse -- biasing
+	 * the CPU temperature by ~+60C and tripping the sysrst emergency reboot.
+	 * Use the name the hardware/DT actually provides (same as stock).
+	 */
+	char cell_name[25] = "thermal_efuse_cell";
 	struct nvmem_cell *cell;
 	size_t len;
 	__u32 *buf;
@@ -452,9 +461,16 @@ extern void tscpu_thermal_cal_prepare(struct platform_device *pdev)
 		temp2 = buf[ADDRESS_INDEX_2];
 
 	} else {
-		temp0 = 0xFFFFFFFF;
-		temp1 = 0xFFFFFFFF;
-		temp2 = 0xFFFFFFFF;
+		/*
+		 * Read failed: use 0 (not 0xFFFFFFFF) so g_adc_cali_en_t (temp1
+		 * bit 0) evaluates to 0 and we take the clean "not calibrated"
+		 * default path below (degc_cali=40, slope=0) instead of the
+		 * pathological 0xFFFFFFFF parse. This yields a sane, non-fatal
+		 * uncalibrated reading rather than a false ~110C over-temp.
+		 */
+		temp0 = 0x0;
+		temp1 = 0x0;
+		temp2 = 0x0;
 
 	}
 	pr_notice("[calibration] temp0=0x%x, temp1=0x%x, temp2=0x%x\n",
