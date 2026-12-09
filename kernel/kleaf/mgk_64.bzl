@@ -122,9 +122,21 @@ mgk_64_kleaf_user_modules = [
 
 
 mgk_64_module_outs = [
+    "drivers/input/touchscreen/hynitron_cstxxx.ko",
+    "drivers/input/misc/rotary_encoder.ko",
+    "drivers/input/keyboard/gpio_keys.ko",
+    "drivers/input/keyboard/gpio_keys_polled.ko",
 ]
 
-mgk_64_common_modules = mgk_module_outs + mgk_64_module_outs
+# BF88/P30: mgk_64_module_outs holds device-specific in-tree modules (hynitron touch,
+# rotary_encoder, gpio_keys{,_polled}). These must NOT be in mgk_64_common_modules: that
+# list feeds the pure-GKI/"ack" base kernel (mgk_64_k66_kernel_aarch64.user, module_implicit_outs
+# in mgk.bzl), which is configured with build_variant="ack" and drops device-specific Kconfigs
+# (hynitron -> not set), so it cannot produce them -> "Unable to find *.ko" build failure on -user.
+# They are still built by the device-module tree (mgk_64_k66.user, build_variant="user") via the
+# *_user/_userdebug/_eng variant lists below, so keep them there only. userdebug never hit this
+# because its base kernel uses build_variant="userdebug" (device Kconfigs kept).
+mgk_64_common_modules = mgk_module_outs
 mgk_64_common_eng_modules = mgk_module_outs + mgk_module_eng_outs + mgk_64_module_outs
 mgk_64_common_userdebug_modules = mgk_module_outs + mgk_module_userdebug_outs + mgk_64_module_outs
 mgk_64_common_user_modules = mgk_module_outs + mgk_module_user_outs + mgk_64_module_outs
@@ -165,9 +177,8 @@ mgk_64_device_modules = [
     "drivers/gpu/drm/panel/mediatek-cust-panel-sample.ko",
     "drivers/gpu/drm/panel/mediatek-drm-gateic.ko",
     "drivers/gpu/drm/panel/mediatek-drm-panel-drv.ko",
-    "drivers/gpu/drm/panel/panel-nt35695b-auo-cmd.ko",
-    "drivers/gpu/drm/panel/panel-nt35695b-auo-vdo.ko",
-    "drivers/gpu/drm/panel/panel-nt36672-auo-vdo-laneswap.ko",
+    "drivers/gpu/drm/panel/panel-ilitek-ili9806e.ko",
+    "drivers/misc/mediatek/typec/tcpc/aw35615/aw35615_whole.ko",
     "drivers/gpu/mediatek/ged/ged.ko",
     "drivers/gpu/mediatek/gpu_bm/mtk_gpu_qos.ko",
     "drivers/gpu/mediatek/gpueb/mtk_gpueb.ko",
@@ -190,7 +201,6 @@ mgk_64_device_modules = [
     "drivers/iio/adc/rt9490-adc.ko",
     "drivers/input/keyboard/mtk-kpd.ko",
     "drivers/input/keyboard/mtk-pmic-keys.ko",
-    "drivers/input/touchscreen/GT1151/gt1151.ko",
     "drivers/input/touchscreen/tui-common.ko",
     "drivers/interconnect/mediatek/mmqos-common.ko",
     "drivers/interconnect/mediatek/mtk-emi.ko",
@@ -1746,7 +1756,7 @@ def get_overlay_modules_list():
         mgk_64_device_modules.append("drivers/misc/mediatek/sensor/1.0/sensorfusion/gamerotvechub/gamerotvechub.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/sensor/1.0/sensorfusion/gmagrotvechub/gmagrotvechub.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/sensor/1.0/sensorfusion/uncali_acchub/uncali_acchub.ko")
-        mgk_64_device_modules.append("drivers/misc/mediatek/sensor/1.0/barometer/baro_common.ko")
+        #mgk_64_device_modules.append("drivers/misc/mediatek/sensor/1.0/barometer/baro_common.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/sensor/1.0/step_counter/step_counter.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/sensor/1.0/sensorfusion/linearacchub/linearacchub.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/sensor/1.0/step_counter/stepsignhub/stepsignhub.ko")
@@ -1756,7 +1766,7 @@ def get_overlay_modules_list():
         mgk_64_device_modules.append("drivers/misc/mediatek/sensor/1.0/gyroscope/gyro_common.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/sensor/1.0/sensorHub/sensorHub.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/sensor/1.0/alsps/alsps_common.ko")
-        mgk_64_device_modules.append("drivers/misc/mediatek/sensor/1.0/barometer/barohub/barohub.ko")
+        #mgk_64_device_modules.append("drivers/misc/mediatek/sensor/1.0/barometer/barohub/barohub.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/sensor/1.0/sensorfusion/uncali_gyrohub/uncali_gyrohub.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/sensor/1.0/alsps/alspshub/alspshub.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/sensor/1.0/sensorfusion/orienthub/orienthub.ko")
@@ -1866,6 +1876,8 @@ def get_overlay_modules_list():
         mgk_64_device_modules.append("sound/soc/codecs/snd-soc-mt6660.ko")
         mgk_64_device_modules.append("sound/soc/codecs/fs18xx/snd-soc-fsm.ko")
         mgk_64_device_modules.append("sound/soc/codecs/snd-soc-mt6358.ko")
+        mgk_64_device_modules.append("sound/soc/codecs/snd-soc-es9018k2m.ko")
+        mgk_64_device_modules.append("sound/soc/codecs/snd-soc-wsp6580q.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/spi_slave_drv/spi_slave.ko")
         mgk_64_platform_device_modules.pop("drivers/gpu/mediatek/gpu_pdma/mtk_gpu_pdma_mt6991.ko")
         mgk_64_device_modules.remove("drivers/gpu/mediatek/gpueb/mtk_gpueb.ko")
@@ -2453,7 +2465,6 @@ def get_overlay_modules_list():
         mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_class.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpci_late_sync.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_mt6360.ko")
-        mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_mt6370.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_mt6375.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_rt1711h.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_mt6379.ko")
@@ -3107,7 +3118,6 @@ def get_overlay_modules_list():
 
         mgk_64_device_modules.remove("drivers/mailbox/mtk-mbox-mailbox.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/pgboost/pgboost.ko")
-        mgk_64_device_modules.remove("drivers/regulator/mt6370-regulator.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/lpm_legacy/modules/platform/v1/mtk-lpm-plat-v1-legacy.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/lpm_legacy/modules/debug/k6893/mtk-lpm-dbg-mt6893-legacy.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/lpm_legacy/mtk-lpm-legacy.ko")
@@ -3202,15 +3212,15 @@ def get_overlay_modules_list():
         mgk_64_platform_device_modules.pop("drivers/gpu/drm/mediatek/mml/mtk-mml-mt6989.ko")
         mgk_64_platform_device_modules.pop("drivers/gpu/drm/mediatek/mml/mtk-mml-mt6991.ko")
 
-        mgk_64_device_modules.append("drivers/misc/mediatek/upower/Upower.ko")
+        #mgk_64_device_modules.append("drivers/misc/mediatek/upower/Upower.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/leakage_table_v2/mediatek_static_power.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/ppm_v3/mtk_ppm_v3.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/cpufreq_v2/src/CPU_DVFS.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/cpuidle/mtk_cpuidle.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/mcdi/mcdi.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/spm/common_v0/MTK_INTERNAL_SPM.ko")
-        mgk_64_device_modules.append("drivers/misc/mediatek/eem_v2/mediatek_eem.ko")
-        mgk_64_device_modules.append("drivers/misc/mediatek/eem_v2/mtk_picachu.ko")
+        #mgk_64_device_modules.append("drivers/misc/mediatek/eem_v2/mediatek_eem.ko")
+        #mgk_64_device_modules.append("drivers/misc/mediatek/eem_v2/mtk_picachu.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/power_gs_v1/mtk_power_gs_v1.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/mdpm_v1/mtk_mdpm_v1.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/mdpm/mtk_mdpm.ko")
@@ -3281,8 +3291,12 @@ def get_overlay_modules_list():
         mgk_64_device_modules.remove("drivers/misc/mediatek/sspm/v3/sspm_v3.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/sspm/v1/sspm_v1.ko")
         mgk_64_device_modules.append("drivers/misc/mediatek/qos/mtk_qos_legacy.ko")
+
+        mgk_64_device_modules.remove("drivers/power/supply/mtk_pd_adapter.ko")
+        mgk_64_device_modules.remove("drivers/power/supply/mtk_pd_charging.ko")
+        mgk_64_device_modules.append("drivers/power/supply/bq25601.ko")
         mgk_64_platform_device_modules.update({"drivers/power/supply/mt6357-charger-type.ko":"mt6765"})
-        mgk_64_platform_device_modules.update({"drivers/power/supply/rt9465.ko":"mt6765"})
+        #mgk_64_platform_device_modules.update({"drivers/power/supply/rt9465.ko":"mt6765"})
 
         mgk_64_device_modules.remove("drivers/misc/mediatek/cm_mgr/mtk_cm_ipi.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/cm_mgr/mtk_cm_mgr.ko")
@@ -3448,6 +3462,8 @@ def get_overlay_modules_list():
 
         mgk_64_device_modules.append("sound/soc/mediatek/codec/mt6357/snd-mtk-soc-codec-6357.ko")
         mgk_64_device_modules.append("sound/soc/codecs/snd-soc-rt5509.ko")
+        mgk_64_device_modules.append("sound/soc/codecs/snd-soc-es9018k2m.ko")
+        mgk_64_device_modules.append("sound/soc/codecs/snd-soc-wsp6580q.ko")
 
         mgk_64_platform_device_modules.update({"sound/soc/mediatek/common_int/mtk-soc-sound.ko":"mt6765"})
         mgk_64_platform_device_modules.update({"sound/soc/mediatek/common_int/mtk-auddrv-gpio.ko":"mt6765"})
@@ -3584,7 +3600,6 @@ def get_overlay_modules_list():
         mgk_64_device_modules.remove("drivers/thermal/mediatek/wifi_cooling.ko")
         mgk_64_device_modules.remove("drivers/thermal/mediatek/cpu_isolate_cooling.ko")
 
-        mgk_64_device_modules.remove("drivers/regulator/mt6370-regulator.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/gate_ic/rt4831a_drv.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/mminfra/mtk-mminfra-debug.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/mminfra/mm-fake-engine.ko")
@@ -3815,7 +3830,6 @@ def get_overlay_modules_list():
         mgk_64_device_modules.append("drivers/soc/mediatek/devmpu/devmpu.ko")
 
         mgk_64_device_modules.remove("drivers/misc/mediatek/gate_ic/rt4831a_drv.ko")
-        mgk_64_device_modules.remove("drivers/regulator/mt6370-regulator.ko")
 
         mgk_64_device_modules.append("drivers/misc/mediatek/iommu/iommu_gz.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/pkvm_tmem/pkvm_tmem.ko")
@@ -4059,7 +4073,6 @@ def get_overlay_modules_list():
         mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_class.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpci_late_sync.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_mt6360.ko")
-        mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_mt6370.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_mt6375.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_rt1711h.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_mt6379.ko")
@@ -4171,7 +4184,6 @@ def get_overlay_modules_list():
         mgk_64_platform_device_modules.pop("drivers/clk/mediatek/clk-dbg-mt6899.ko")
         mgk_64_device_modules.remove("drivers/power/supply/rt9490-charger.ko")
         mgk_64_device_modules.remove("drivers/power/supply/rt9758-charger.ko")
-        mgk_64_device_modules.remove("drivers/power/supply/mt6370-charger.ko")
         mgk_64_device_modules.append("sound/soc/mediatek/aw87519/aw87519_left_audio.ko")
         mgk_64_device_modules.append("sound/soc/mediatek/aw87519/aw87519_right_audio.ko")
         mgk_64_device_modules.remove("sound/soc/codecs/snd-soc-rt5509.ko")
@@ -4195,7 +4207,6 @@ def get_overlay_modules_list():
         mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_class.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpci_late_sync.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_mt6360.ko")
-        mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_mt6370.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_mt6375.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_rt1711h.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_mt6379.ko")
@@ -4221,7 +4232,6 @@ def get_overlay_modules_list():
         mgk_64_platform_device_modules.pop("drivers/power/supply/rt9465.ko")
         mgk_64_device_modules.remove("drivers/power/supply/rt9490-charger.ko")
         mgk_64_device_modules.remove("drivers/power/supply/rt9758-charger.ko")
-        mgk_64_device_modules.remove("drivers/power/supply/mt6370-charger.ko")
         mgk_64_device_modules.append("sound/soc/mediatek/aw87519/aw87519_left_audio.ko")
         mgk_64_device_modules.append("sound/soc/mediatek/aw87519/aw87519_right_audio.ko")
         mgk_64_device_modules.remove("sound/soc/codecs/snd-soc-rt5509.ko")
