@@ -3,9 +3,25 @@
 
 # ZAQE P30 kernel, as shipped in device/zaqe/p30-kernel:
 #
-#   tools/bazel run //kernel_device_modules-6.6/zaqe_p30:dist -- --dest_dir=<dir>
+#   tools/bazel run --repo_env=KERNEL_MODULE_SIGNING_KEY=<key.pem> \
+#       //kernel_device_modules-6.6/zaqe_p30:dist -- --dest_dir=<dir>
 #
 # The P30 ships the userdebug kernel for every Android build variant.
+#
+# The kernel only loads modules signed with the module signing key of the
+# build (CONFIG_MODULE_SIG_FORCE). The key is not part of the sources:
+# whoever builds the kernel provides one of their own, a PEM file with the
+# private key and its certificate, with --repo_env as above or in
+# user.bazelrc at the top of the checkout. Without it the build stops and
+# says how to generate one. See build/bazel_mgk_rules/README.md.
+#
+# The kernel image embeds the certificate of the key. The GKI modules are
+# signed by the kernel image build, every other module by
+# <project>_signed_modules; the dist target checks that each module it
+# ships is signed. The modules are already stripped of debug info, and
+# stripping drops the signature: device/zaqe/p30 must install them as they
+# are (BOARD_DO_NOT_STRIP_VENDOR_MODULES and
+# BOARD_DO_NOT_STRIP_VENDOR_RAMDISK_MODULES).
 
 _PROJECT = "//kernel_device_modules-6.6:mgk_64_k66"
 
@@ -23,11 +39,15 @@ _BASE = "{}_kernel_aarch64.{}".format(_PROJECT, _VARIANT)
 
 _DEVICE = "{}.{}".format(_PROJECT, _VARIANT)
 
-_INSTALL = "{}_customer_modules_install.{}".format(_PROJECT, _VARIANT)
+_CONFIG = _DEVICE + "/.config"
+
+_DTB = _DEVICE + "/mt6765.dtb"
+
+_DTBO = _DEVICE + "/k62v1_64_bsp.dtb"
+
+_SIGNED = "{}_signed_modules.{}".format(_PROJECT, _VARIANT)
 
 _MKDTIMG = "//prebuilts/kernel-build-tools:linux-x86/bin/mkdtimg"
-
-_CLANG = "//prebuilts/clang/host/linux-x86/clang-r510928:binaries"
 
 sh_binary(
     name = "dist",
@@ -35,26 +55,25 @@ sh_binary(
     args = [
         "--base",
         "$(rootpaths {})".format(_BASE),
-        "--device",
-        "$(rootpaths {})".format(_DEVICE),
-        "--install",
-        "$(rootpaths {})".format(_INSTALL),
+        "--signed",
+        "$(rootpaths {})".format(_SIGNED),
         "--mkdtimg",
         "$(rootpath {})".format(_MKDTIMG),
-        "--llvm_strip",
-        "prebuilts/clang/host/linux-x86/clang-r510928/bin/llvm-strip",
         "--lists",
         "$(rootpath modules.vendor_ramdisk)",
+        "--config",
+        "$(rootpath {})".format(_CONFIG),
         "--dtb",
-        "mt6765.dtb",
+        "$(rootpath {})".format(_DTB),
         "--dtbo",
-        "k62v1_64_bsp.dtb",
+        "$(rootpath {})".format(_DTBO),
     ],
     data = _LISTS + [
         _BASE,
-        _CLANG,
-        _DEVICE,
-        _INSTALL,
+        _CONFIG,
+        _DTB,
+        _DTBO,
         _MKDTIMG,
+        _SIGNED,
     ],
 )

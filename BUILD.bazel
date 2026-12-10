@@ -21,7 +21,6 @@ filegroup(
             "Kconfig.ext",
             # FIXME
             "Makefile.ext",
-            "certs/mtk_signing_key.pem",
         ],
 )
 filegroup(

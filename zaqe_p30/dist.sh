@@ -12,7 +12,9 @@
 #   modules/<partition>/modules.load[.recovery]
 #
 # Do not run directly; run the dist target, e.g.
-#   tools/bazel run //kernel_device_modules-6.6/zaqe_p30:dist -- --dest_dir=<dir>
+#   tools/bazel run --repo_env=KERNEL_MODULE_SIGNING_KEY=<key.pem> \
+#       //kernel_device_modules-6.6/zaqe_p30:dist -- --dest_dir=<dir>
+# (see BUILD.bazel for the module signing key).
 #
 # The module lists of this package decide which module goes to which
 # partition and in which order it is loaded:
@@ -22,9 +24,10 @@
 #   modules.vendor_dlkm.noload       vendor_dlkm, loaded on demand
 #   modules.system_dlkm              system_dlkm (GKI modules)
 # GKI modules come from the kernel image build, as built and signed there.
-# Every other module is taken from the device kernel build or, for the
-# kernel_device_modules and out-of-tree modules, from its modules_install,
-# and is stripped of debug info.
+# Every other module comes from the signed modules of the device kernel
+# build and its modules_install, stripped of debug info and signed with the
+# same key. A module without a signature is an error: the kernel would
+# refuse to load it.
 
 set -euo pipefail
 
@@ -33,16 +36,16 @@ die() {
   exit 1
 }
 
-declare -a base_files=() device_files=() install_files=()
-mkdtimg= llvm_strip= lists_dir= dtb= dtbo= dest_dir=
+declare -a base_files=() signed_files=()
+mkdtimg= lists_dir= config= dtb= dtbo= dest_dir=
 
 current=
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --base|--device|--install) current=$1 ;;
+    --base|--signed) current=$1 ;;
     --mkdtimg) mkdtimg=$2; shift; current= ;;
-    --llvm_strip) llvm_strip=$2; shift; current= ;;
     --lists) lists_dir=$(dirname "$2"); shift; current= ;;
+    --config) config=$2; shift; current= ;;
     --dtb) dtb=$2; shift; current= ;;
     --dtbo) dtbo=$2; shift; current= ;;
     --dest_dir) dest_dir=$2; shift; current= ;;
@@ -51,8 +54,7 @@ while [[ $# -gt 0 ]]; do
     *)
       case "$current" in
         --base) base_files+=("$1") ;;
-        --device) device_files+=("$1") ;;
-        --install) install_files+=("$1") ;;
+        --signed) signed_files+=("$1") ;;
         *) die "unexpected argument $1" ;;
       esac
       ;;
@@ -61,7 +63,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "$dest_dir" ]] || die "usage: tools/bazel run //kernel_device_modules-6.6/zaqe_p30:dist -- --dest_dir=<dir>"
-for v in mkdtimg llvm_strip lists_dir dtb dtbo; do
+for v in mkdtimg lists_dir config dtb dtbo; do
   [[ -n "${!v}" ]] || die "missing --$v"
 done
 
@@ -71,8 +73,8 @@ if [[ "$dest_dir" != /* && -n "${BUILD_WORKING_DIRECTORY:-}" ]]; then
 fi
 
 # Index the build outputs by file name.
-declare -A base_ko=() device_ko=() install_ko=() device_dtb=()
-image= config=
+declare -A base_ko=() signed_ko=()
+image=
 add() { # map name file
   local -n map=$1
   local name
@@ -88,22 +90,12 @@ for f in "${base_files[@]}"; do
     */Image.gz) image=$f ;;
   esac
 done
-for f in "${device_files[@]}"; do
+for f in "${signed_files[@]}"; do
   case "$f" in
-    *.ko) add device_ko "$f" ;;
-    *.dtb) add device_dtb "$f" ;;
-    */.config) config=$f ;;
-  esac
-done
-for f in "${install_files[@]}"; do
-  case "$f" in
-    *.ko) add install_ko "$f" ;;
+    *.ko) add signed_ko "$f" ;;
   esac
 done
 [[ -n "$image" ]] || die "no Image.gz in the kernel build"
-[[ -n "$config" ]] || die "no .config in the device kernel build"
-[[ -n "${device_dtb[$dtb]:-}" ]] || die "no $dtb in the device kernel build"
-[[ -n "${device_dtb[$dtbo]:-}" ]] || die "no $dtbo in the device kernel build"
 
 read_list() {
   grep -v '^[[:space:]]*\(#\|$\)' "$lists_dir/$1" || true
@@ -112,17 +104,16 @@ read_list() {
 # Kernel, config and device trees.
 mkdir -p "$dest_dir/dtb"
 install -m 0644 "$image" "$dest_dir/Image.gz"
-# Kleaf sets CONFIG_MODULE_SIG_KEY to the absolute path of the key in the
-# workspace; record it relative to the workspace instead.
-sed -e "s|^\(CONFIG_MODULE_SIG_KEY=\"\)${BUILD_WORKSPACE_DIRECTORY:-/nonexistent}/|\1|" \
-  "$config" > "$dest_dir/kernel.config"
-chmod 0644 "$dest_dir/kernel.config"
+install -m 0644 "$config" "$dest_dir/kernel.config"
 rm -f "$dest_dir/dtb/"*.dtb "$dest_dir/dtbo.img"
-"$mkdtimg" create "$dest_dir/dtb/$dtb" "${device_dtb[$dtb]}" > /dev/null
-"$mkdtimg" create "$dest_dir/dtbo.img" "${device_dtb[$dtbo]}" > /dev/null
-chmod 0644 "$dest_dir/dtb/$dtb" "$dest_dir/dtbo.img"
+"$mkdtimg" create "$dest_dir/dtb/$(basename "$dtb")" "$dtb" > /dev/null
+"$mkdtimg" create "$dest_dir/dtbo.img" "$dtbo" > /dev/null
+chmod 0644 "$dest_dir/dtb/$(basename "$dtb")" "$dest_dir/dtbo.img"
 
 # Modules.
+is_signed() { # module
+  [[ "$(tail -c 28 "$1")" == "~Module signature appended~" ]]
+}
 copy_modules() { # partition list...
   local partition=$1 list name src
   shift
@@ -135,13 +126,12 @@ copy_modules() { # partition list...
       if [[ "$partition" == system_dlkm ]]; then
         src=${base_ko[$name]:-}
         [[ -n "$src" ]] || die "$name ($list) is not built by the kernel build"
-        install -m 0644 "$src" "$out/$name"
       else
-        src=${device_ko[$name]:-${install_ko[$name]:-}}
+        src=${signed_ko[$name]:-}
         [[ -n "$src" ]] || die "$name ($list) is not built"
-        "$llvm_strip" --strip-debug -o "$out/$name" "$src"
-        chmod 0644 "$out/$name"
       fi
+      is_signed "$src" || die "$name ($list) is not signed: $src"
+      install -m 0644 "$src" "$out/$name"
     done
   done
 }
