@@ -42,7 +42,9 @@ subdir-ccflags-y += -Werror -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/inclu
 endif
 
 # Common object
+ifdef CONFIG_MTK_SND_SOC_SPEAKER_AMP
 obj-$(CONFIG_MTK_SND_SOC_NEW_ARCH_COMMON) += mtk-soc-speaker-amp.o
+endif
 # To handle circular dependency between common_int and mt6765 APIS
 ifdef CONFIG_MTK_SND_SOC_NEW_ARCH_COMMON
 mtk-soc-sound-cycle-dependent-objs += mtk-soc-afe-control.o \

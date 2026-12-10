@@ -376,6 +376,17 @@ config MTK_SND_SOC_NEW_ARCH_COMMON
 	  Select Y if you have such device.
 	  If unsure select "N".
 
+config MTK_SND_SOC_SPEAKER_AMP
+	bool "Speaker amplifier selector for the common drivers"
+	depends on MTK_SND_SOC_NEW_ARCH_COMMON
+	default y
+	help
+	  Builds the "speaker_amp" I2C driver, which probes the smart
+	  speaker amplifiers the common drivers know about and puts the
+	  one it finds on the external speaker DAI link.
+	  Say N on boards without a smart speaker amplifier: the
+	  external speaker link then always uses the dummy codec.
+
 config SND_SOC_AW87519
 	tristate "SoC Audio for awinic AW87519 Smart K PA"
 	help
