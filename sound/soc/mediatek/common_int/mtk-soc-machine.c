@@ -790,22 +790,58 @@ static struct snd_soc_dai_link
 			     ARRAY_SIZE(mt_soc_exthp_dai) +
 			     ARRAY_SIZE(mt_soc_extspk_dai)];
 
+/* Output pins of the jack, for boards that route their output through DAPM */
+static struct snd_soc_jack_pin mt_soc_jack_pins[] = {
+	{
+		.pin = "Headphone",
+		.mask = SND_JACK_HEADPHONE | SND_JACK_LINEOUT,
+	},
+};
+
+static const struct snd_soc_dapm_widget mt_soc_card_widgets[] = {
+	SND_SOC_DAPM_HP("Headphone", NULL),
+};
+
 /*
- * BF88/P30 headphone-jack fix: register the "Headset Jack" from the card
- * late_probe instead of from MultiMedia1's dai_link .init (mt63xx_codec_init).
- * That .init looked up the internal mt6357 ANALOG codec ("mtk-codec-mt6357"),
- * which does NOT bind on this board (external ES9018 DAC), so the jack input
- * device was never created: the PMIC ACCDET EINT0 comparator fired on every
- * plug/unplug but the driver had no jack to report to, so Android never saw the
- * headset (no "Headset Jack" in getevent, no wired-headset event). late_probe
- * always runs with a fully-bound, registered card. mt6357_accdet_init() is now
- * idempotent and tolerates a NULL codec component (it reports via its own
- * snd_soc_jack), so this is safe alongside the legacy .init path.
+ * Hand the accdet jack to the board's output path: it gates the "Headphone"
+ * DAPM pin, so the external DAC and its output switch are powered only
+ * with something plugged in, and it goes to every auxiliary component that
+ * follows the jack itself (such as an output switch that opens on unplug).
+ */
+static void mt_soc_card_setup_jack(struct snd_soc_card *card,
+				   struct snd_soc_jack *jack)
+{
+	struct snd_soc_component *component;
+	int ret;
+
+	if (!jack || !card->dapm_widgets)
+		return;
+
+	ret = snd_soc_jack_add_pins(jack, ARRAY_SIZE(mt_soc_jack_pins),
+				    mt_soc_jack_pins);
+	if (ret)
+		dev_err(card->dev, "%s(), jack pins fail %d\n", __func__, ret);
+
+	for_each_card_auxs(card, component) {
+		ret = snd_soc_component_set_jack(component, jack, NULL);
+		if (ret && ret != -ENOTSUPP)
+			dev_err(card->dev, "%s(), %s set_jack fail %d\n",
+				__func__, component->name, ret);
+	}
+}
+
+/*
+ * Register the "Headset Jack" from the card late_probe: the dai_link .init
+ * it used to hang off belongs to the internal MT6357 analog codec, which
+ * does not bind on boards with an external DAC, so the jack was never
+ * created there. late_probe always runs with a fully bound, registered
+ * card; mt6357_accdet_init() is idempotent and accepts a NULL component.
  */
 static int mt_soc_card_late_probe(struct snd_soc_card *card)
 {
 #if IS_ENABLED(CONFIG_SND_SOC_MT6357_ACCDET)
 	mt6357_accdet_init(NULL, card);
+	mt_soc_card_setup_jack(card, mt6357_accdet_get_jack());
 #elif IS_ENABLED(CONFIG_SND_SOC_MT6358_ACCDET)
 	mt6358_accdet_init(NULL, card);
 #endif
@@ -819,26 +855,102 @@ static struct snd_soc_card mt_snd_soc_card_mt = {
 	.late_probe = mt_soc_card_late_probe,
 };
 
+/* Front ends whose memory interface plays out of the external I2S1 port */
+static const char * const mt_soc_i2s1_links[] = {
+	"I2S0DL1OUTPUT",
+	"DEEP_BUFFER_DL_OUTPUT",
+};
+
 /*
- * Bind external audio devices described in "mediatek,aux-devs" (e.g. the
- * dual ES9018K2M hifi DACs and the headphone anti-pop switch) to the
- * sound card as auxiliary components. On this legacy-audio design the
- * serial data reaches the DACs directly from the AFE, so the devices are
- * not on a DAI link; binding them as aux components lets them follow the
- * card bias level, i.e. power up, configure and unmute alongside playback
- * and power down when the card goes idle.
+ * Put the codec on I2S1 ("mediatek,i2s1-codec") on the DAI links that play
+ * through I2S1, next to the link's own codec, so that it follows those
+ * streams: their format and rate, their mute, and DAPM power.
+ */
+static int mt_soc_snd_add_i2s1_codec(struct snd_soc_card *card,
+				     struct device_node *codec_np)
+{
+	struct snd_soc_dai_link_component *codecs;
+	struct snd_soc_dai_link *link;
+	unsigned int i, j;
+
+	for (i = 0; i < card->num_links; i++) {
+		link = &card->dai_link[i];
+
+		for (j = 0; j < ARRAY_SIZE(mt_soc_i2s1_links); j++)
+			if (!strcmp(link->name, mt_soc_i2s1_links[j]))
+				break;
+		if (j == ARRAY_SIZE(mt_soc_i2s1_links))
+			continue;
+
+		codecs = devm_kcalloc(card->dev, link->num_codecs + 1,
+				      sizeof(*codecs), GFP_KERNEL);
+		if (!codecs)
+			return -ENOMEM;
+
+		memcpy(codecs, link->codecs,
+		       link->num_codecs * sizeof(*codecs));
+		/* the codec's only DAI */
+		codecs[link->num_codecs].of_node = codec_np;
+		link->codecs = codecs;
+		link->num_codecs++;
+	}
+
+	return 0;
+}
+
+static void mt_soc_snd_put_node(void *data)
+{
+	of_node_put(data);
+}
+
+/*
+ * External audio devices of the board:
+ *  - "mediatek,i2s1-codec": the codec on the I2S1 output, joined to the
+ *    I2S1 DAI links;
+ *  - "mediatek,aux-devs": components on the output path that are on no
+ *    DAI link, such as an output switch;
+ *  - "mediatek,audio-routing": DAPM routes from those to the "Headphone"
+ *    output of the card, which follows the jack.
  */
 static int mt_soc_snd_setup_ext_dac(struct snd_soc_card *card,
 				    struct platform_device *pdev)
 {
+	struct device_node *np = pdev->dev.of_node;
+	struct device_node *codec_np;
 	int ret;
 
+	codec_np = of_parse_phandle(np, "mediatek,i2s1-codec", 0);
+	if (codec_np) {
+		/* the links refer to the node for as long as the card lives */
+		ret = devm_add_action_or_reset(&pdev->dev, mt_soc_snd_put_node,
+					       codec_np);
+		if (ret)
+			return ret;
+		ret = mt_soc_snd_add_i2s1_codec(card, codec_np);
+		if (ret)
+			return ret;
+	}
+
 	ret = snd_soc_of_parse_aux_devs(card, "mediatek,aux-devs");
-	if (ret < 0)
+	if (ret < 0) {
 		dev_err(&pdev->dev, "%s(), aux devs parse fail %d\n",
 			__func__, ret);
+		return ret;
+	}
 
-	return ret;
+	if (of_property_present(np, "mediatek,audio-routing")) {
+		card->dapm_widgets = mt_soc_card_widgets;
+		card->num_dapm_widgets = ARRAY_SIZE(mt_soc_card_widgets);
+		ret = snd_soc_of_parse_audio_routing(card,
+						     "mediatek,audio-routing");
+		if (ret) {
+			dev_err(&pdev->dev, "%s(), routing parse fail %d\n",
+				__func__, ret);
+			return ret;
+		}
+	}
+
+	return 0;
 }
 
 static int mt_soc_snd_probe(struct platform_device *pdev)
