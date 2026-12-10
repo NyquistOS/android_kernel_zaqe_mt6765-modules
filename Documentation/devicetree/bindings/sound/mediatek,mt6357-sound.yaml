@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/sound/mediatek,mt6357-sound.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MT6357 audio codec
+
+maintainers:
+  - Iscle <albertiscle9@gmail.com>
+
+description: |
+  The audio codec of the MT6357 PMIC, a child of the MT6357 node. It has
+  the headphone, receiver and line-out drivers of the downlink, and two
+  uplink ADCs: the left one takes AIN0 or AIN1 through its preamplifier,
+  the right one AIN2. MICBIAS0 biases AIN0 and AIN2, MICBIAS1 AIN1, and is
+  run by the accessory detection (mediatek,mt6357-accdet) when there is
+  one.
+
+properties:
+  compatible:
+    const: mediatek,mt6357-sound
+
+  mediatek,micbias0-microvolt:
+    description: MICBIAS0 voltage at start.
+    enum: [1700000, 1800000, 1900000, 2000000, 2100000, 2500000, 2600000]
+    default: 1900000
+
+  mediatek,mic0-mode:
+    description: |
+      How AIN0 is wired:
+        acc: AC coupled, through capacitors
+        dcc: DC coupled
+        dcc-ecm-diff: DC coupled to a differential electret mic, biased
+          from MICBIAS0
+        dcc-ecm-single: DC coupled to a single-ended electret mic, biased
+          from MICBIAS0
+    $ref: /schemas/types.yaml#/definitions/string
+    enum: [acc, dcc, dcc-ecm-diff, dcc-ecm-single]
+    default: acc
+
+  mediatek,mic1-mode:
+    description: How AIN1 is wired, as mediatek,mic0-mode.
+    $ref: /schemas/types.yaml#/definitions/string
+    enum: [acc, dcc]
+    default: acc
+
+  mediatek,mic2-mode:
+    description: How AIN2 is wired, as mediatek,mic0-mode.
+    $ref: /schemas/types.yaml#/definitions/string
+    enum: [acc, dcc, dcc-ecm-diff, dcc-ecm-single]
+    default: acc
+
+  nvmem:
+    maxItems: 1
+    description: The PMIC efuse, with the headphone offset calibration.
+
+  nvmem-names:
+    const: pmic-hp-efuse
+
+  io-channels:
+    items:
+      - description: The PMIC AUXADC channel of the headphone offset.
+      - description: The PMIC AUXADC channel of the ACCDET pin.
+
+  io-channel-names:
+    items:
+      - const: pmic_codec
+      - const: pmic_accdet
+
+  use_hp_depop_flow:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: |
+      The headphone output stage:
+        0: with the depop hardware
+        1: driving 33 ohm loads
+        2: both
+        3: neither
+    enum: [0, 1, 2, 3]
+    default: 0
+
+  always_pull_down_enable:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description:
+      Pull the headphone outputs down from start, instead of only while the
+      driver powers up.
+    enum: [0, 1]
+    default: 0
+
+  always_pull_low_off:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description:
+      Turn off the stability enhancement of the headphone outputs as the
+      driver powers off, instead of leaving it on.
+    enum: [0, 1]
+    default: 0
+
+  mediatek,pwrap-regmap:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Not used; the codec takes the regmap of the MT6357.
+    deprecated: true
+
+  use_ul_260k:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Not used.
+    deprecated: true
+
+required:
+  - compatible
+  - nvmem
+  - nvmem-names
+  - io-channels
+  - io-channel-names
+
+additionalProperties: false
+
+examples:
+  - |
+    pmic-codec {
+        compatible = "mediatek,mt6357-sound";
+        nvmem = <&pmic_efuse>;
+        nvmem-names = "pmic-hp-efuse";
+        io-channels = <&pmic_auxadc 12>, <&pmic_auxadc 9>;
+        io-channel-names = "pmic_codec", "pmic_accdet";
+        mediatek,micbias0-microvolt = <1900000>;
+        mediatek,mic0-mode = "acc";
+        mediatek,mic1-mode = "acc";
+    };
