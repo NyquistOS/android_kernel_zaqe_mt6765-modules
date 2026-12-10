@@ -555,12 +555,11 @@ static int AudioDebug_Setting_Get(struct snd_kcontrol *kcontrol,
  *
  * On this board there is no loudspeaker: the DAC is the sole audio output.
  * Its "Ext DAC Switch"/"Anti-Pop Switch" controls are aux components on the
- * same card, but the Android HAL never toggles them for the (speaker) route
- * it selects, so nothing would power the DAC. The HAL does, however, flip
- * "Audio_I2S1_Setting" On/Off on every playback open/close (extdac.support),
- * so gate the DAC on that: powered only while I2S1 streams, saving battery
- * when idle. Guarded by control lookup, so it is a no-op on boards that do
- * not expose these controls.
+ * same card. The audio HAL sets "Audio_I2S1_Setting" On before it opens the
+ * I2S1 playback front end and Off before it closes it, with the DACs muted
+ * both times, so gate the DAC on that, in a pop-free order: powered only
+ * while I2S1 streams, saving battery when idle. Guarded by control lookup,
+ * so it is a no-op on boards that do not expose these controls.
  */
 static struct snd_soc_card *mtk_ext_dac_card;
 
