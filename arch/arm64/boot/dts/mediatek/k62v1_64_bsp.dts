@@ -9,6 +9,7 @@
 #include <dt-bindings/pinctrl/mt6765-pinfunc.h>
 #include <dt-bindings/clock/mt6765-clk.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/gpio/gpio.h>
 
 /dts-v1/;
 /plugin/;
@@ -134,16 +135,9 @@
 	headset-mode-setting = <0x500 0x500 1 0x1f0 0x800 0x800 0x20 0x44>;
 	accdet-plugout-debounce = <1>;
 	/*
-	 * Mode 2 = what stock actually runs (boot_a.dts:1112 on the real
-	 * pmic_accdet node; the DTBO's <1> targets a dead stub that binds no
-	 * driver). Our mode-2 register write is identical to stock's:
+	 * Mode 2, the mode of the board's own firmware (the pmic_accdet node
+	 * of its boot DT; the <1> of its DTBO targets a stub no driver binds):
 	 * AUDENC_ANA_CON10 (0x219c) |= 0x887.
-	 *
-	 * A previous attempt at <2> made the jack report "inserted"
-	 * permanently, but that was the driver's fault, not this value:
-	 * pmic_eint_queue_work() used to TOGGLE cur_eint_state instead of
-	 * reading ACCDET_CON18 bit10, so one spurious EINT inverted it
-	 * forever. That is fixed in mt6357-accdet.c.
 	 */
 	accdet-mic-mode = <2>;
 	headset-eint-level-pol = <8>;
@@ -152,12 +146,15 @@
 	headset-four-key-threshold = <0 58 121 192 400>;
 
 	/*
-	 * Jack detection is UNSOLVED on this board -- see the long comment below.
-	 * accdet is left in its default PMIC-internal-EINT mode
-	 * (headset-use-ap-eint unset => 0 => ACCDET_PMIC_EINT_IRQ). It stays
-	 * enabled because mtk-soc-machine.c calls mt6357_accdet_init()
-	 * unconditionally and the audio HAL expects the jack device to exist.
-	 *
+	 * The jack is detected by the PMIC's own EINT0 comparator
+	 * (headset-use-ap-eint unset, i.e. ACCDET_PMIC_EINT_IRQ). EINT0 must
+	 * be armed from forced initial values, at init and after every
+	 * removal: otherwise ACCDET_CON18 bits 8-10 (EINT0_CUR/SAM/MEM_IN)
+	 * stay at 1 whatever the jack does and EINT0 never fires.
+	 */
+	mediatek,eint0-forced-ival;
+
+	/*
 	 * Do NOT point accdet at GPIO166 via headset-use-ap-eint = <1>:
 	 * ext_eint_setup() ends in irq_of_parse_and_map()/request_irq(), and
 	 * GPIO166 cannot raise an interrupt -- the EINT controller declares
@@ -180,29 +177,14 @@
 };
 
 /*
- * Headphone jack detect: UNSOLVED, do not re-try GPIO166.
- *
- * A previous attempt put a gpio-keys-polled EV_SW/SW_HEADPHONE_INSERT node on
- * GPIO166 (stock's accdet node carries a vendor prop hifi-gpio = <&pio 166 0>,
- * and stock's accdet .ko polls that pin). MEASURED ON THIS DEVICE, with the
- * pin correctly muxed as GPIO func0 / input / ies=1 / pull-up (confirmed via
- * the pinctrl debugfs "pins" dump, which includes the live input level):
- *
- *   - GPIO166 reads HIGH with headphones plugged in AND unplugged.
- *   - Diffing ALL 184 AP pins between physically plugged and unplugged states
- *     shows NOT ONE pin changing.
- *
- * So no AP GPIO is the jack detect, and GPIO166 is not it either. Detection
- * must be inside the mt6357 PMIC. Note the live PMIC dump
- * (/sys/bus/platform/drivers/pmic-codec-accdet/dump_reg) shows
- * ACCDET_CON1 (0x230a) = 0x0, i.e. the accdet block/EINT0 is not enabled at
- * all, and ACCDET_CON18 (0x232c) = 0x4700 in BOTH jack states -- consistent
- * with the comparator never being switched on. Stock's vendor-only
- * accdet_for_plug_highlow() explicitly does write(0x230A, reg | 0x8) (EINT0_EN)
- * before reading 0x232C.
- *
- * accdet is therefore left at mic-mode 1 (which at least does not produce the
- * permanent false "inserted" that mode 2 does) pending that investigation.
+ * GPIO166 is not the jack detect. The board's firmware carries it as a
+ * vendor "hifi-gpio" property of its accdet node and polls it, but measured
+ * on this device, muxed as an input with pull-up, it reads high with the
+ * jack plugged and unplugged, and no AP pin at all changes level between
+ * the two states. Detection is inside the MT6357 (see &accdet above): the
+ * dump that showed ACCDET_CON1 (0x230a) = 0 and ACCDET_CON18 (0x232c) =
+ * 0x4700 in both jack states was taken before EINT0 was armed. Arming sets
+ * ACCDET_CON1 bit 3, EINT0_SEQ_INIT (EINT0_EN is bit 2, set separately).
  */
 /* accdet end */
 
@@ -338,26 +320,24 @@
 	};
 };
 
-/* Dual ES9018K2M hifi DAC on i2c1, one chip per channel */
+/*
+ * Dual ES9018K2M DAC on i2c1, in dual mono: the chip at 0x48 plays the left
+ * channel, the one at 0x49 the right one, each from I2S1 and with its own
+ * RESETB. Which of the three switched rails feeds AVCC, VCCA and DVCC is
+ * not known; they come up together through the dac_pwr chain.
+ */
 &i2c1 {
-	dac_left: dac@48 {
+	dac: audio-codec@48 {
 		compatible = "ess,es9018k2m";
-		reg = <0x48>;
-		vcc-supply = <&dac_pwr>;
-		reset-gpios = <&pio 154 1>;	/* GPIO_ACTIVE_LOW */
-		ess,mono-channel = "left";
-		sound-name-prefix = "DAC Left";
+		reg = <0x48>, <0x49>;
 		#sound-dai-cells = <0>;
-	};
-
-	dac_right: dac@49 {
-		compatible = "ess,es9018k2m";
-		reg = <0x49>;
-		vcc-supply = <&dac_pwr>;
-		reset-gpios = <&pio 159 1>;	/* GPIO_ACTIVE_LOW */
-		ess,mono-channel = "right";
-		sound-name-prefix = "DAC Right";
-		#sound-dai-cells = <0>;
+		reset-gpios = <&pio 154 GPIO_ACTIVE_LOW>,
+			      <&pio 159 GPIO_ACTIVE_LOW>;
+		avcc-supply = <&dac_pwr>;
+		vcca-supply = <&dac_pwr>;
+		dvcc-supply = <&dac_pwr>;
+		ess,mono-channel = "left", "right";
+		sound-name-prefix = "DAC";
 	};
 };
 
@@ -390,23 +370,31 @@
 		vin-supply = <&dac_lpr>;
 	};
 
-	anti_pop: anti-pop-switch {
-		compatible = "winsemi,wsp6580q";
-		sel-gpios = <&pio 167 0>, <&pio 168 0>;
+	/*
+	 * WSP6580Q between the DAC outputs and the jack. GPIO167 and GPIO168
+	 * are driven together and connect the DAC when high, so the DAC is on
+	 * port 2 (L2/R2) and at least one of them is SEL.
+	 */
+	anti_pop: audio-switch {
+		compatible = "willsemi,wsp6580q";
+		sel-gpios = <&pio 167 GPIO_ACTIVE_HIGH>,
+			    <&pio 168 GPIO_ACTIVE_HIGH>;
 		sound-name-prefix = "Anti-Pop";
 	};
 };
 
 &audio {
 	/*
-	 * Bind the DACs and the anti-pop switch as auxiliary devices. They
-	 * carry no ASoC DAI link (the AFE feeds I2S1 directly); as aux
-	 * components they power, configure and unmute with the card bias
-	 * level. Order matters for pop-free switching: the DACs come before
-	 * the anti-pop switch so the switch connects only once the DACs are
-	 * powered and settled.
+	 * Headphone path: I2S1 -> DAC -> WSP6580Q -> jack. The DAC joins the
+	 * I2S1 playback links; DAPM powers the DAC, then closes the switch,
+	 * only while a stream plays with something plugged in, and opens the
+	 * switch before the DAC powers down.
 	 */
-	mediatek,aux-devs = <&dac_left>, <&dac_right>, <&anti_pop>;
+	mediatek,i2s1-codec = <&dac>;
+	mediatek,aux-devs = <&anti_pop>;
+	mediatek,audio-routing =
+		"Anti-Pop IN", "DAC OUT",
+		"Headphone", "Anti-Pop OUT";
 };
 /* AUDIO end */
 
