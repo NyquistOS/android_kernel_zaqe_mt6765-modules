@@ -56,8 +56,6 @@ mcDrvModule.ko
 ufs-mediatek-mod.ko
 ufs-mediatek-dbg.ko
 mt6577_auxadc.ko
-rpmb.ko
-rpmb-mtk.ko
 rtc-mt6397.ko
 spi-mt65xx.ko
 mtk-pmic-keys.ko
