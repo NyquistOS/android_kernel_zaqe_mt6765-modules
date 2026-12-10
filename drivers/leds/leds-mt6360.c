@@ -1068,8 +1068,6 @@ static int mt6360_fled_parse_dt(struct device *dev,
 	if (!fled_np)
 		return 0;
 	for_each_available_child_of_node(fled_np, child) {
-		u32 reg = 0;
-
 		ret = of_property_read_u32(child, "reg", &val);
 		if (ret) {
 			dev_err(dev, "Fail to read reg property\n");
@@ -1081,7 +1079,10 @@ static int mt6360_fled_parse_dt(struct device *dev,
 			goto out_fled_dt;
 		}
 		mtfled_cdev = mli->mtfled_cdev + val;
-		reg = val;
+#if IS_ENABLED(CONFIG_MTK_FLASHLIGHT)
+		mtfled_cdev->dev_id.channel = val;
+		mt6360_flash_class[val] = &mtfled_cdev->fl_cdev;
+#endif
 
 		of_property_read_string(child, "label",
 					&(mtfled_cdev->fl_cdev.led_cdev.name));
@@ -1120,8 +1121,6 @@ static int mt6360_fled_parse_dt(struct device *dev,
 		of_property_read_u32(child, "part", &mtfled_cdev->dev_id.part);
 		snprintf(mtfled_cdev->dev_id.name, FLASHLIGHT_NAME_SIZE,
 				"%s", mtfled_cdev->fl_cdev.led_cdev.name);
-		mtfled_cdev->dev_id.channel = reg;
-		mt6360_flash_class[reg] = &mtfled_cdev->fl_cdev;
 		mtfled_cdev->dev_id.decouple = 0;
 		dev_info(dev, "Parse dt (type,ct,part,name,channel,decouple)=(%d,%d,%d,%s,%d,%d).\n",
 				mtfled_cdev->dev_id.type, mtfled_cdev->dev_id.ct,
