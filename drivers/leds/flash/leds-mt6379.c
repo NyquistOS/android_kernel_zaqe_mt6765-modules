@@ -93,7 +93,6 @@ static int mt6379_torch_set_brightness(struct led_classdev *led_cdev,
 	struct mt6379_data *data = mtflash->driver_data;
 	struct regmap *regmap = data->regmap;
 	unsigned int mask, enable = 0;
-	unsigned int cur;
 	int ret;
 
 	mutex_lock(&data->lock);
@@ -114,6 +113,8 @@ static int mt6379_torch_set_brightness(struct led_classdev *led_cdev,
 			enable |= MT6379_FL_TORCH_MASK;
 	} else {
 #ifdef CONFIG_MTK_FLASHLIGHT_PT
+		unsigned int cur;
+
 		if (flashlight_pt_is_low()) {
 			dev_info(led_cdev->dev, "pt is low\n");
 			mutex_unlock(&data->lock);
