@@ -3539,6 +3539,11 @@ def get_overlay_modules_list():
         mgk_64_device_modules.remove("drivers/ufs/ufs-mediatek-dbg.ko")
         mgk_64_device_modules.remove("drivers/phy/mediatek/phy-mtk-ufs.ko")
 
+        # The P30 has no divider or bypass charger for PE5, PE5+ or HVBP.
+        mgk_64_device_modules.remove("drivers/power/supply/mtk_pep50.ko")
+        mgk_64_device_modules.remove("drivers/power/supply/mtk_pep50p.ko")
+        mgk_64_device_modules.remove("drivers/power/supply/mtk_hvbpc.ko")
+
     if "mt6833_overlay.config" in DEFCONFIG_OVERLAYS:
         mgk_64_kleaf_modules.append("//vendor/mediatek/kernel_modules/connectivity/wlan/core/gen4m/build/connac1x/6833:wlan_drv_gen4m_6833")
         mgk_64_kleaf_modules.remove("//vendor/mediatek/kernel_modules/gpu:gpu")
