@@ -3521,6 +3521,14 @@ def get_overlay_modules_list():
         mgk_64_device_modules.remove("drivers/misc/mediatek/nfc/st54spi.ko")
         mgk_64_device_modules.remove("drivers/misc/mediatek/irtx/mtk_irtx_pwm.ko")
 
+        # The P30 has no MT6370: its charger is the BQ25601.
+        mgk_64_device_modules.remove("drivers/mfd/mt6370.ko")
+        mgk_64_device_modules.remove("drivers/regulator/mt6370-regulator.ko")
+        mgk_64_device_modules.remove("drivers/iio/adc/mt6370-adc.ko")
+        mgk_64_device_modules.remove("drivers/power/supply/mt6370-charger.ko")
+        mgk_64_device_modules.remove("drivers/misc/mediatek/typec/tcpc/tcpc_mt6370.ko")
+        mgk_64_device_modules.remove("drivers/misc/mediatek/subpmic/mt6370-dbg.ko")
+
     if "mt6833_overlay.config" in DEFCONFIG_OVERLAYS:
         mgk_64_kleaf_modules.append("//vendor/mediatek/kernel_modules/connectivity/wlan/core/gen4m/build/connac1x/6833:wlan_drv_gen4m_6833")
         mgk_64_kleaf_modules.remove("//vendor/mediatek/kernel_modules/gpu:gpu")

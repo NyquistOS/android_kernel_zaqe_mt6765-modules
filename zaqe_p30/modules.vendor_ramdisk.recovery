@@ -60,11 +60,6 @@ rpmb.ko
 rpmb-mtk.ko
 rtc-mt6397.ko
 spi-mt65xx.ko
-mt6370.ko
-extdev_io_class.ko
-mt6370-dbg.ko
-mt6370-regulator.ko
-mt6370-adc.ko
 mtk-pmic-keys.ko
 mt6357_battery.ko
 mtk_battery_manager.ko
@@ -99,14 +94,12 @@ musb_main.ko
 usb_meta.ko
 pd_dbg_info.ko
 tcpc_class.ko
-tcpc_mt6370.ko
 aw35615_whole.ko
 mt6357-charger-type.ko
 adapter_class.ko
 charger_class.ko
 bq25601.ko
 mtk_charger_algorithm_class.ko
-mt6370-charger.ko
 mtk_chg_type_det.ko
 mtk_pep40.ko
 mtk_pep20.ko
