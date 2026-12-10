@@ -1316,30 +1316,103 @@ unsigned int SampleRateTransformI2s(unsigned int SampleRate)
 	return Soc_Aud_I2S_SAMPLERATE_I2S_44K;
 }
 
+/*
+ * Uplink high-pass filter: the DC-removal IIR of the ADDA uplink
+ * (AFE_ADDA_UL_SRC_CON0 bit 10 enables it, [9:7] selects the coefficients:
+ * 0 the programmable ones in AFE_ADDA_IIR_COEF_*, 1 to 5 fixed sets). The
+ * filter runs at the uplink rate, so its corner scales with it; the
+ * corners below are the ones at 48 kHz, and are fs / 48 kHz times that at
+ * the other rates.
+ */
+#define UL_SRC_IIR_ON		BIT(10)
+#define UL_SRC_IIR_MODE_SFT	7
+#define UL_SRC_IIR_MODE_MASK	(0x7 << UL_SRC_IIR_MODE_SFT)
+#define UL_SRC_IIR_MASK		(UL_SRC_IIR_ON | UL_SRC_IIR_MODE_MASK)
+
 enum {
-	UL_IIR_SW = 0,
-	/* 3.3 Hz if 32kHz mode ; 5 Hz if 48kHz mode ; 10Hz if 96kHz mode */
-	UL_IIR_HW_LEVEL1,
-	/* 6.6 Hz if 32kHz mode ; 10Hz if 48kHz mode ; 20Hz if 96kHz mode */
-	UL_IIR_HW_LEVEL2,
-	/* 16.6 Hz if 32kHz mode ; 25Hz if 48kHz mode ; 50Hz if 96kHz mode */
-	UL_IIR_HW_LEVEL3,
-	/* 33.3 Hz if 32kHz mode ; 50Hz if 48kHz mode ; 100Hz if 96kHz mode */
-	UL_IIR_HW_LEVEL4,
-	/* 50 Hz if 32kHz mode ; 75Hz if 48kHz mode ; 150Hz if 96kHz mode */
-	UL_IIR_HW_LEVEL5,
+	UL_IIR_SW = 0,		/* programmable: 35 Hz with ul_iir_sw_coef */
+	UL_IIR_HW_LEVEL1,	/* 5 Hz */
+	UL_IIR_HW_LEVEL2,	/* 10 Hz */
+	UL_IIR_HW_LEVEL3,	/* 25 Hz */
+	UL_IIR_HW_LEVEL4,	/* 50 Hz */
+	UL_IIR_HW_LEVEL5,	/* 75 Hz */
 };
+
+/* AFE_ADDA_IIR_COEF_02_01 to _10_09 for a 35 Hz corner at 48 kHz */
+static const unsigned int ul_iir_sw_coef[] = {
+	0x00000000, 0x00003FB8, 0x3FB80000, 0x3FB80000, 0x0000C048,
+};
+
+static const unsigned int ul_hpf_src_con0[UL_HPF_NUM] = {
+	[UL_HPF_OFF] = 0,
+	[UL_HPF_5HZ] = UL_SRC_IIR_ON |
+		       UL_IIR_HW_LEVEL1 << UL_SRC_IIR_MODE_SFT,
+	[UL_HPF_10HZ] = UL_SRC_IIR_ON |
+			UL_IIR_HW_LEVEL2 << UL_SRC_IIR_MODE_SFT,
+	[UL_HPF_25HZ] = UL_SRC_IIR_ON |
+			UL_IIR_HW_LEVEL3 << UL_SRC_IIR_MODE_SFT,
+	[UL_HPF_35HZ] = UL_SRC_IIR_ON | UL_IIR_SW << UL_SRC_IIR_MODE_SFT,
+	[UL_HPF_50HZ] = UL_SRC_IIR_ON |
+			UL_IIR_HW_LEVEL4 << UL_SRC_IIR_MODE_SFT,
+	[UL_HPF_75HZ] = UL_SRC_IIR_ON |
+			UL_IIR_HW_LEVEL5 << UL_SRC_IIR_MODE_SFT,
+};
+
+static DEFINE_MUTEX(ul_hpf_lock);
+static enum ul_hpf ul_hpf = UL_HPF_35HZ;
+
+/* program the uplink IIR for ul_hpf; ul_hpf_lock held, AFE clock on */
+static void ul_hpf_apply(void)
+{
+	unsigned int con0 = ul_hpf_src_con0[ul_hpf];
+	int i;
+
+	if ((con0 & UL_SRC_IIR_ON) &&
+	    (con0 & UL_SRC_IIR_MODE_MASK) == UL_IIR_SW << UL_SRC_IIR_MODE_SFT)
+		for (i = 0; i < ARRAY_SIZE(ul_iir_sw_coef); i++)
+			Afe_Set_Reg(AFE_ADDA_IIR_COEF_02_01 + 4 * i,
+				    ul_iir_sw_coef[i], MASK_ALL);
+
+	Afe_Set_Reg(AFE_ADDA_UL_SRC_CON0, con0, UL_SRC_IIR_MASK);
+}
+
+/**
+ * set_chip_ul_hpf() - select the uplink high-pass filter
+ * @hpf: the filter, by its corner at 48 kHz
+ *
+ * Takes effect at once if the uplink runs, and at the next start if not.
+ *
+ * Return: 0, or -EINVAL for an unknown filter.
+ */
+int set_chip_ul_hpf(enum ul_hpf hpf)
+{
+	if (hpf >= UL_HPF_NUM)
+		return -EINVAL;
+
+	mutex_lock(&ul_hpf_lock);
+	ul_hpf = hpf;
+	AudDrv_Clk_On();
+	ul_hpf_apply();
+	AudDrv_Clk_Off();
+	mutex_unlock(&ul_hpf_lock);
+	return 0;
+}
+EXPORT_SYMBOL(set_chip_ul_hpf);
+
+enum ul_hpf get_chip_ul_hpf(void)
+{
+	return ul_hpf;
+}
+EXPORT_SYMBOL(get_chip_ul_hpf);
 
 int set_chip_adc_in(unsigned int rate)
 {
-	int dVoiceModeSelect;
-	unsigned int enable_iir = 1;
-	unsigned int afeAddaUlSrcCon0 = 0;	/* default value */
+	int rate_code;
 
-	dVoiceModeSelect = adda_ul_rate_code(rate);
-	if (dVoiceModeSelect < 0) {
+	rate_code = adda_ul_rate_code(rate);
+	if (rate_code < 0) {
 		pr_err("%s(), no uplink rate code for %u Hz\n", __func__, rate);
-		return dVoiceModeSelect;
+		return rate_code;
 	}
 
 	/* enable aud_pad_top fifo,
@@ -1353,18 +1426,11 @@ int set_chip_adc_in(unsigned int rate)
 	/* Using Internal ADC */
 	Afe_Set_Reg(AFE_ADDA_TOP_CON0, 0, 0x1);
 
-	afeAddaUlSrcCon0 |= (dVoiceModeSelect << 17) & (0x7 << 17);
-	afeAddaUlSrcCon0 |= (enable_iir << 10) & (0x1 << 10);
-	afeAddaUlSrcCon0 |= UL_IIR_SW << 7;
-	if ((afeAddaUlSrcCon0 & 0x380) == UL_IIR_SW) {
-		/* 35HZ @48K */
-		Afe_Set_Reg(AFE_ADDA_IIR_COEF_02_01, 0x00000000, MASK_ALL);
-		Afe_Set_Reg(AFE_ADDA_IIR_COEF_04_03, 0x00003FB8, MASK_ALL);
-		Afe_Set_Reg(AFE_ADDA_IIR_COEF_06_05, 0x3FB80000, MASK_ALL);
-		Afe_Set_Reg(AFE_ADDA_IIR_COEF_08_07, 0x3FB80000, MASK_ALL);
-		Afe_Set_Reg(AFE_ADDA_IIR_COEF_10_09, 0x0000C048, MASK_ALL);
-	}
-	Afe_Set_Reg(AFE_ADDA_UL_SRC_CON0, afeAddaUlSrcCon0, MASK_ALL);
+	mutex_lock(&ul_hpf_lock);
+	Afe_Set_Reg(AFE_ADDA_UL_SRC_CON0, (rate_code << 17) & (0x7 << 17),
+		    MASK_ALL);
+	ul_hpf_apply();
+	mutex_unlock(&ul_hpf_lock);
 
 	/* mtkaif_rxif_data_mode = 0, amic */
 	Afe_Set_Reg(AFE_ADDA_MTKAIF_RX_CFG0, 0x0, 0x1);

@@ -724,6 +724,44 @@ static const struct soc_enum spk_type_enum[] __maybe_unused = {
 	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(spk_type_str), spk_type_str),
 };
 
+/*
+ * Uplink high-pass filter, named by its corner at 48 kHz; at the other
+ * uplink rates the corner is fs / 48 kHz times that.
+ */
+static const char *const ul_hpf_texts[UL_HPF_NUM] = {
+	[UL_HPF_OFF] = "Off",
+	[UL_HPF_5HZ] = "5Hz",
+	[UL_HPF_10HZ] = "10Hz",
+	[UL_HPF_25HZ] = "25Hz",
+	[UL_HPF_35HZ] = "35Hz",
+	[UL_HPF_50HZ] = "50Hz",
+	[UL_HPF_75HZ] = "75Hz",
+};
+
+static SOC_ENUM_SINGLE_EXT_DECL(ul_hpf_enum, ul_hpf_texts);
+
+static int ul_hpf_get(struct snd_kcontrol *kcontrol,
+		      struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.enumerated.item[0] = get_chip_ul_hpf();
+	return 0;
+}
+
+static int ul_hpf_put(struct snd_kcontrol *kcontrol,
+		      struct snd_ctl_elem_value *ucontrol)
+{
+	unsigned int hpf = ucontrol->value.enumerated.item[0];
+	int ret;
+
+	if (hpf >= UL_HPF_NUM)
+		return -EINVAL;
+	if (hpf == get_chip_ul_hpf())
+		return 0;
+
+	ret = set_chip_ul_hpf(hpf);
+	return ret ? ret : 1;
+}
+
 static const struct soc_enum Audio_Routing_Enum[] = {
 	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(DAC_DL_SINEGEN), DAC_DL_SINEGEN),
 	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(DAC_DL_SINEGEN_SAMEPLRATE),
@@ -775,6 +813,7 @@ static const struct snd_kcontrol_new Audio_snd_routing_controls[] = {
 		       Audio_AssignDRAM_Get, Audio_AssignDRAM_Set),
 	SOC_ENUM_EXT("MTK_SPK_TYPE_GET",
 		     Audio_Routing_Enum[9], spk_type_get, NULL),
+	SOC_ENUM_EXT("UL HPF", ul_hpf_enum, ul_hpf_get, ul_hpf_put),
 };
 
 void EnAble_Anc_Path(int state)

@@ -155,6 +155,21 @@ bool SetoutputConnectionFormat(unsigned int ConnectionFormat,
 int set_memif_pbuf_size(int aud_blk, enum memif_pbuf_size pbuf_size);
 
 int set_chip_adc_in(unsigned int rate);
+
+/* uplink high-pass filter, by its corner at 48 kHz */
+enum ul_hpf {
+	UL_HPF_OFF,
+	UL_HPF_5HZ,
+	UL_HPF_10HZ,
+	UL_HPF_25HZ,
+	UL_HPF_35HZ,
+	UL_HPF_50HZ,
+	UL_HPF_75HZ,
+	UL_HPF_NUM
+};
+
+int set_chip_ul_hpf(enum ul_hpf hpf);
+enum ul_hpf get_chip_ul_hpf(void);
 bool set_chip_adc2_in(unsigned int rate);
 bool setChipDmicPath(bool _enable, unsigned int sample_rate);
 
