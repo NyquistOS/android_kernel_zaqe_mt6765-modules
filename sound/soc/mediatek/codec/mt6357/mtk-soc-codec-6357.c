@@ -219,13 +219,10 @@ static bool GetDLStatus(void)
 static bool mAnaSuspend;
 void SetAnalogSuspend(bool bEnable)
 {
-	/* BF88/P30 DAP uses the external ES9018K2M DAC, so the MT6357 internal
-	 * analog codec component is never bound and mt6357_component_probe()
-	 * never runs -> mCodec_data stays NULL. mtk_routing_pm_ops_suspend()
-	 * still calls SetAnalogSuspend(true) unconditionally on every system
-	 * suspend, which dereferenced mCodec_data (offset 0xac) and paniced
-	 * (KE: SetAnalogSuspend+0x34, suspend path). With the analog codec not
-	 * in use there is nothing to suspend/restore, so bail out safely.
+	/*
+	 * The routing device suspends whether or not this driver has probed
+	 * (it calls in on every system suspend); before it has, there is no
+	 * state to save or restore.
 	 */
 	if (!mCodec_data)
 		return;
@@ -6003,9 +6000,10 @@ static int mt6357_component_probe(struct snd_soc_component *component)
 {
 	int ret;
 
-	if (mInitCodec == true)
-		return 0;
-	/* add codec controls */
+	/*
+	 * The controls belong to the card, and go with it when it is torn
+	 * down: add them each time the card binds the component.
+	 */
 	snd_soc_add_component_controls(component, mt6357_snd_controls,
 				   ARRAY_SIZE(mt6357_snd_controls));
 	snd_soc_add_component_controls(component, mt6357_UL_Codec_controls,
@@ -6014,14 +6012,12 @@ static int mt6357_component_probe(struct snd_soc_component *component)
 				   ARRAY_SIZE(mt6357_pmic_Test_controls));
 	snd_soc_add_component_controls(component, Audio_snd_auxadc_controls,
 				   ARRAY_SIZE(Audio_snd_auxadc_controls));
-	/* here to set  private data */
-	mCodec_data = kzalloc(sizeof(struct mt6357_codec_priv), GFP_KERNEL);
-	if (!mCodec_data) {
-		/*pr_debug("Failed to allocate private data\n");*/
-		return -ENOMEM;
-	}
 	snd_soc_component_set_drvdata(component, mCodec_data);
-	memset((void *)mCodec_data, 0, sizeof(struct mt6357_codec_priv));
+
+	/* the hardware is set up once */
+	if (mInitCodec == true)
+		return 0;
+
 	mt6357_codec_init_reg(component);
 	InitCodecDefault();
 	efuse_current_calibrate =
@@ -6160,10 +6156,26 @@ static int mtk_codec_dev_probe(struct platform_device *pdev)
 		pr_debug("%s(), pdev->dev.of_node = NULL!!!\n", __func__);
 	}
 	pr_info("%s: dev name %s\n", __func__, dev_name(&pdev->dev));
-	return devm_snd_soc_register_component(&pdev->dev,
+
+	/* the card may bind, and probe the component, during registration */
+	mCodec_data = devm_kzalloc(&pdev->dev, sizeof(*mCodec_data),
+				   GFP_KERNEL);
+	if (!mCodec_data)
+		return -ENOMEM;
+
+	ret = devm_snd_soc_register_component(&pdev->dev,
 				      &mt6357_component_driver,
 				      mtk_6357_dai_codecs,
 				      ARRAY_SIZE(mtk_6357_dai_codecs));
+	if (ret)
+		mCodec_data = NULL;
+	return ret;
+}
+
+static void mtk_codec_dev_remove(struct platform_device *pdev)
+{
+	/* devres frees the state after this */
+	mCodec_data = NULL;
 }
 
 static const struct of_device_id mt6357_of_match[] = {
@@ -6178,6 +6190,7 @@ static struct platform_driver mt6357_platform_driver = {
 		.of_match_table = mt6357_of_match,
 	},
 	.probe = mtk_codec_dev_probe,
+	.remove_new = mtk_codec_dev_remove,
 };
 module_platform_driver(mt6357_platform_driver)
 
