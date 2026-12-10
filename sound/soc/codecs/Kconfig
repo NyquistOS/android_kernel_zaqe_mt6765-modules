@@ -128,13 +128,14 @@ config SND_SOC_ES9018K2M
 	  Select M to build this as module.
 
 config SND_SOC_WSP6580Q
-	tristate "Winsemi WSP6580Q anti-pop audio switch"
+	tristate "Will Semiconductor WSP6580Q audio switch"
 	depends on GPIOLIB
 	help
-	  Enable support for the Winsemi WSP6580Q anti-pop audio switch
-	  controlled through a single one-wire pulse-count GPIO. The
-	  switch sits between the DAC outputs and the headphone jack and
-	  is powered up/down with the audio path via DAPM.
+	  Enable support for the Will Semiconductor WSP6580Q dual SPDT
+	  audio switch with click and pop suppression, controlled through
+	  its SEL (and optionally MUTE) lines. Between a DAC and a
+	  headphone jack it closes after the DAC powers up, opens before
+	  the DAC powers down, and opens as soon as the jack is unplugged.
 	  Select N if you don't have a WSP6580Q on board.
 	  Select M to build this as module.
 
