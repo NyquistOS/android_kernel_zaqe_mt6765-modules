@@ -163,6 +163,8 @@ static atomic_t accdet_first;
  * at most once. */
 static bool accdet_hw_inited;
 static bool accdet_boot_plug_done;
+/* "mediatek,eint0-forced-ival": arm EINT0 from forced initial values */
+static bool accdet_eint0_forced_ival;
 #define ACCDET_INIT_WAIT_TIMER (10 * HZ)
 static struct timer_list accdet_init_timer;
 static void delay_init_timerhandler(struct timer_list *t);
@@ -184,6 +186,7 @@ static u32 button_press_debounce = 0x400;
 
 /* local function declaration */
 static void accdet_init_once(void);
+static void accdet_eint0_arm(void);
 static inline void accdet_init(void);
 static void accdet_init_debounce(void);
 static void config_eint_init_by_mode(void);
@@ -1180,6 +1183,7 @@ static void eint_work_callback(struct work_struct *work)
 			ACCDET_CMP_PWM_IDLE_SFT, 0x7, 0x7);
 		disable_accdet();
 		headset_plug_out();
+		accdet_eint0_arm();
 	}
 
 	if (HAS_CAP(accdet->data->caps, ACCDET_AP_GPIO_EINT))
@@ -1376,25 +1380,33 @@ static int pmic_eint_queue_work(int eintID)
 	if (HAS_CAP(accdet->data->caps, ACCDET_PMIC_EINT0)) {
 		if (eintID == PMIC_EINT0) {
 			/*
-			 * Derive the plug state from the HARDWARE, not by
+			 * Derive the plug state from the hardware, not by
 			 * flipping cur_eint_state from its own previous value.
 			 *
 			 * accdet->eint_id was just read in accdet_irq_handle()
 			 * from ACCDET_CON18 bit10 (EINT0_MEM_IN) and is masked
 			 * to 0x1, so it maps directly onto
-			 * EINT_PLUG_OUT(0)/EINT_PLUG_IN(1). The stock firmware
-			 * does exactly this (it assigns that same bit straight
-			 * to its cur_eint_state).
+			 * EINT_PLUG_OUT(0)/EINT_PLUG_IN(1). The reference code
+			 * (and the P30's stock firmware) only stores that bit
+			 * in eint_id and toggles cur_eint_state, behind an
+			 * "eint_id != M_PLUG_OUT" guard that is always true:
+			 * M_PLUG_OUT(3) belongs to enum eint_moisture_status
+			 * and eint_id is a single bit. A spurious or missed
+			 * EINT then inverts the state for good.
 			 *
-			 * The old code toggled instead, and its
-			 * "eint_id != M_PLUG_OUT" guard was dead: M_PLUG_OUT(3)
-			 * belongs to enum eint_moisture_status, while eint_id
-			 * here can only ever be 0 or 1, so the guard was always
-			 * true. A single spurious or missed EINT therefore
-			 * inverted the state permanently, with no way to
-			 * resync from the hardware -- which is how the jack got
-			 * stuck reporting "inserted" with nothing plugged in.
+			 * MEM_IN only tracks the jack once EINT0 has been armed
+			 * from forced initial values, see accdet_eint0_arm().
+			 * An edge that leaves MEM_IN in the state already
+			 * reported is not a transition: the polarity is
+			 * re-armed from MEM_IN in accdet_irq_handle(), and
+			 * nothing is reported twice.
 			 */
+			if (accdet->eint_id == accdet->cur_eint_state) {
+				pr_info("%s: EINT0 left the jack %s, ignored\n",
+					__func__, accdet->eint_id ? "in" : "out");
+				return 0;
+			}
+
 			if (accdet->eint_id == EINT_PLUG_OUT) {
 				/* now unplugged: arm debounce for next plug-in */
 				accdet_set_debounce(eint_state000,
@@ -1737,6 +1749,9 @@ static int accdet_get_dts_data(void)
 	if (ret)
 		accdet_dts.mic_mode = 2;
 
+	accdet_eint0_forced_ival =
+		of_property_read_bool(node, "mediatek,eint0-forced-ival");
+
 	ret = of_property_read_u32_array(node, "headset-mode-setting", pwm_deb,
 			ARRAY_SIZE(pwm_deb));
 	/* debounce8(auxadc debounce) is default, needn't get from dts */
@@ -1918,6 +1933,52 @@ static void config_eint_init_by_mode(void)
 	}
 }
 
+/*
+ * Arm EINT0 for a plug-in edge from a known state: force the initial values
+ * of the EINT0 comparator pipeline (current, sampled and memorised input)
+ * and of the ACCDET current input to "not inserted", restart the EINT0
+ * sequencer on them, and set the polarity for an insertion. Without this,
+ * EINT0_CUR/SAM/MEM_IN stay at their reset value 1 whatever the jack does,
+ * so EINT0 never fires and MEM_IN reads "inserted" (ACCDET_CON18 = 0x4700
+ * plugged or not). Run at init and after every removal.
+ */
+static void accdet_eint0_arm(void)
+{
+	u32 con18;
+
+	if (!accdet_eint0_forced_ival ||
+	    !HAS_CAP(accdet->data->caps, ACCDET_PMIC_EINT0))
+		return;
+
+	regmap_update_bits(accdet->regmap, ACCDET_EINT0_IVAL_SEL_ADDR,
+			   BIT(ACCDET_IVAL_CUR_IN_SFT) |
+			   BIT(ACCDET_EINT0_IVAL_CUR_IN_SFT) |
+			   BIT(ACCDET_EINT0_IVAL_SAM_IN_SFT) |
+			   BIT(ACCDET_EINT0_IVAL_MEM_IN_SFT), 0);
+	accdet_update_bit(ACCDET_EINT0_IVAL_SEL_ADDR,
+			  ACCDET_EINT0_IVAL_SEL_SFT);
+	accdet_update_bit(ACCDET_EINT0_SEQ_INIT_ADDR,
+			  ACCDET_EINT0_SEQ_INIT_SFT);
+
+	con18 = accdet_read(ACCDET_EINT0_MEM_IN_ADDR);
+	if (con18 & (ACCDET_EINT0_CUR_IN_MASK_SFT |
+		     ACCDET_EINT0_SAM_IN_MASK_SFT |
+		     ACCDET_EINT0_MEM_IN_MASK_SFT))
+		pr_warn("%s: EINT0 inputs did not take the initial values, CON18=0x%x\n",
+			__func__, con18);
+
+	/* now out: arm for the insertion edge */
+	accdet->eint_id = EINT_PLUG_OUT;
+	accdet->cur_eint_state = EINT_PLUG_OUT;
+	eint_polarity_reverse(PMIC_EINT0);
+	/* RG_AUDSPARE bit 2, set with the arming on this PMIC */
+	accdet_update_bit(RG_AUDSPARE_ADDR, RG_AUDSPARE_SFT + 2);
+
+	usleep_range(2000, 3000);
+	accdet_clear_bit(ACCDET_EINT0_SEQ_INIT_ADDR,
+			 ACCDET_EINT0_SEQ_INIT_SFT);
+}
+
 static void accdet_init_once(void)
 {
 	unsigned int reg = 0;
@@ -1972,6 +2033,7 @@ static void accdet_init_once(void)
 	if (HAS_CAP(accdet->data->caps, ACCDET_PMIC_EINT_IRQ)) {
 		config_eint_init_by_mode();
 		config_digital_init_by_mode();
+		accdet_eint0_arm();
 	} else if (HAS_CAP(accdet->data->caps, ACCDET_AP_GPIO_EINT)) {
 		//TBD
 	}
@@ -2137,6 +2199,7 @@ int mt6357_accdet_init(struct snd_soc_component *component,
 	return 0;
 }
 EXPORT_SYMBOL_GPL(mt6357_accdet_init);
+
 
 static int accdet_probe(struct platform_device *pdev)
 {
