@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 The NyquistOS Project
+
+# ZAQE P30 kernel, as shipped in device/zaqe/p30-kernel:
+#
+#   tools/bazel run //kernel_device_modules-6.6/zaqe_p30:dist -- --dest_dir=<dir>
+#
+# The P30 ships the userdebug kernel for every Android build variant.
+
+_PROJECT = "//kernel_device_modules-6.6:mgk_64_k66"
+
+_VARIANT = "userdebug"
+
+_LISTS = [
+    "modules.system_dlkm",
+    "modules.vendor_dlkm",
+    "modules.vendor_dlkm.noload",
+    "modules.vendor_ramdisk",
+    "modules.vendor_ramdisk.recovery",
+]
+
+_BASE = "{}_kernel_aarch64.{}".format(_PROJECT, _VARIANT)
+
+_DEVICE = "{}.{}".format(_PROJECT, _VARIANT)
+
+_INSTALL = "{}_customer_modules_install.{}".format(_PROJECT, _VARIANT)
+
+_MKDTIMG = "//prebuilts/kernel-build-tools:linux-x86/bin/mkdtimg"
+
+_CLANG = "//prebuilts/clang/host/linux-x86/clang-r510928:binaries"
+
+sh_binary(
+    name = "dist",
+    srcs = ["dist.sh"],
+    args = [
+        "--base",
+        "$(rootpaths {})".format(_BASE),
+        "--device",
+        "$(rootpaths {})".format(_DEVICE),
+        "--install",
+        "$(rootpaths {})".format(_INSTALL),
+        "--mkdtimg",
+        "$(rootpath {})".format(_MKDTIMG),
+        "--llvm_strip",
+        "prebuilts/clang/host/linux-x86/clang-r510928/bin/llvm-strip",
+        "--lists",
+        "$(rootpath modules.vendor_ramdisk)",
+        "--dtb",
+        "mt6765.dtb",
+        "--dtbo",
+        "k62v1_64_bsp.dtb",
+    ],
+    data = _LISTS + [
+        _BASE,
+        _CLANG,
+        _DEVICE,
+        _INSTALL,
+        _MKDTIMG,
+    ],
+)
