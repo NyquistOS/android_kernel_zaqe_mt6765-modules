@@ -111,10 +111,12 @@
  *                             otherwise.
  *
  * The chips are powered through DAPM: on when the playback stream reaches
- * an enabled output, off (after the card's power-down delay) when it no
- * longer does. The stream soft-mutes them from hw_params to prepare and
- * again before it stops, and the register settings above survive power
- * cycles in the register caches.
+ * an enabled output, off when it no longer does. When a stream closes, the
+ * power-down waits for the power-down delay of its DAI link (the link's
+ * pmdown_time attribute in sysfs), so that a stream following within it
+ * finds the chips up and programmed. The stream soft-mutes them from
+ * hw_params to prepare and again before it stops, and the register settings
+ * above survive power cycles in the register caches.
  *
  * f(XI) comes from the "clocks" property; without it the driver measures
  * it from the DPLL ratio once a stream of known rate has locked.
@@ -1912,6 +1914,8 @@ static const struct snd_soc_component_driver es9018k2m_component_driver = {
 	.dapm_routes		= es9018k2m_dapm_routes,
 	.num_dapm_routes	= ARRAY_SIZE(es9018k2m_dapm_routes),
 	.endianness		= 1,
+	/* power down after the DAI link's pmdown_time, not at stream close */
+	.use_pmdown_time	= 1,
 };
 
 /* Probe */
