@@ -1,0 +1,235 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/sound/mediatek,mt6357-accdet.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MT6357 accessory detection
+
+maintainers:
+  - Iscle <albertiscle9@gmail.com>
+
+description: |
+  The accessory detection (ACCDET) block of the MT6357 PMIC detects a plug
+  in the 3.5 mm jack, tells a headset from a headphone and reads the
+  headset keys. It runs MICBIAS1, which also biases the headset mic on the
+  codec's AIN1 input, and owns its voltage. It is a child of the MT6357
+  node and registers the "Headset Jack" of the sound card.
+
+properties:
+  compatible:
+    const: mediatek,mt6357-accdet
+
+  accdet-name:
+    $ref: /schemas/types.yaml#/definitions/string
+    description: Name of the jack's card.
+
+  accdet-mic-mode:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: |
+      How the jack's mic line is wired to the ACCDET pin:
+        1: AC coupled
+        2: DC coupled, without an internal bias resistor
+        6: DC coupled, with an internal bias resistor
+    enum: [1, 2, 6]
+    default: 2
+
+  accdet-mic-vol:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: |
+      MICBIAS1 voltage at start, as its setting: 0 to 4 for 1.7 to 2.1 V in
+      0.1 V steps, 5 for 2.5 V, 6 for 2.6 V. The modes above all take a
+      removal as the ACCDET pin rising above the plug comparator, which
+      MICBIAS1 must exceed, so only 5 and 6 work in them; another setting
+      is replaced by the highest.
+    minimum: 0
+    maximum: 6
+    default: 6
+
+  accdet-plugout-debounce:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description:
+      Debounce of a removal on an AP GPIO interrupt, in milliseconds.
+    default: 1
+
+  headset-mode-setting:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    description: |
+      Detection timing, as PMIC register values: PWM width, PWM threshold,
+      fall delay, rise delay, then the debounces, in 1/32768 s, of the
+      states with the mic shorted, with a mic and open, and of the AUXADC
+      reading.
+    minItems: 8
+    maxItems: 8
+
+  headset-eint-level-pol:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Not used; the level comes from interrupts.
+    deprecated: true
+
+  headset-use-ap-eint:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description:
+      Where a plug is detected, 0 by the PMIC's own comparator, 1 on an AP
+      GPIO interrupt (deb-gpios).
+    enum: [0, 1]
+    default: 0
+
+  headset-eint-num:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description:
+      Which PMIC comparator detects a plug, 0 for EINT0, 1 for EINT1, 2 for
+      both.
+    enum: [0, 1, 2]
+    default: 0
+
+  headset-eint-trig-mode:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description:
+      What triggers the PMIC comparator, 0 the plug pin, 1 its inverter.
+    enum: [0, 1]
+    default: 0
+
+  headset-key-mode:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description:
+      Headset keys, 0 for three, 1 for four, 2 for three of the CDD
+      standard.
+    enum: [0, 1, 2]
+    default: 0
+
+  headset-three-key-threshold:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    description:
+      Three keys, the upper bounds in mV of the reading of each key, middle
+      key first, after a leading 0.
+    minItems: 4
+    maxItems: 4
+
+  headset-three-key-threshold-CDD:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    description: Like headset-three-key-threshold, for headset-key-mode 2.
+    minItems: 4
+    maxItems: 4
+
+  headset-four-key-threshold:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    description:
+      Four keys, the upper bounds in mV of the reading of each key, middle
+      key first, after a leading 0. Without it, the PMIC's calibration.
+    minItems: 5
+    maxItems: 5
+
+  mediatek,eint0-forced-ival:
+    type: boolean
+    description:
+      Arm the EINT0 comparator from forced initial values, at start and
+      after each removal. Boards on which EINT0 otherwise never fires need
+      this.
+
+  mediatek,mic-gnd-swap-gpios:
+    maxItems: 1
+    description: |
+      Switch between the jack's mic and ground contacts, for headsets of
+      both pinouts (CTIA and OMTP). Asserted, it swaps the two contacts;
+      it rests deasserted. A plug whose mic reads shorted is measured with
+      the switch both ways and kept at the way that finds a mic.
+
+  mediatek,mic-gnd-swap-threshold-microvolt:
+    description:
+      The mic line from which a mic is there, after a swap.
+
+  mediatek,mic-gnd-swap-settle-us:
+    description: Time from a swap to the measurement.
+
+  deb-gpios:
+    maxItems: 1
+    description: The AP GPIO interrupt of headset-use-ap-eint 1.
+
+  debounce:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Debounce of deb-gpios, in microseconds.
+
+  interrupts:
+    maxItems: 1
+    description: The interrupt of deb-gpios.
+
+  io-channels:
+    maxItems: 1
+    description: The PMIC AUXADC channel of the ACCDET pin.
+
+  io-channel-names:
+    const: pmic_accdet
+
+  nvmem:
+    maxItems: 1
+    description: The PMIC efuse, with the calibration of the detection.
+
+  nvmem-names:
+    const: mt63xx-accdet-efuse
+
+  pinctrl-names:
+    items:
+      - const: default
+      - const: state_eint_as_int
+
+  moisture-water-r:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Resistance of water in the jack, in ohms, 0 for none.
+
+  moisture_use_ext_res:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description:
+      Moisture detection on an external resistor (1) or the internal one
+      (0). Without it, no moisture detection.
+    enum: [0, 1]
+
+  moisture-external-r:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: The external moisture resistor, in ohms.
+
+  moisture-internal-r:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: The internal moisture resistor, in ohms.
+
+  eint_use_ext_res:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Not used.
+    deprecated: true
+
+required:
+  - compatible
+  - io-channels
+  - io-channel-names
+  - nvmem
+  - nvmem-names
+
+dependencies:
+  mediatek,mic-gnd-swap-gpios:
+    - mediatek,mic-gnd-swap-threshold-microvolt
+    - mediatek,mic-gnd-swap-settle-us
+  deb-gpios: [ debounce, interrupts ]
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    accdet {
+        compatible = "mediatek,mt6357-accdet";
+        accdet-name = "mt6357-accdet";
+        accdet-mic-mode = <2>;
+        accdet-mic-vol = <6>;
+        accdet-plugout-debounce = <1>;
+        headset-mode-setting = <0x500 0x500 1 0x1f0 0x800 0x800 0x20 0x44>;
+        headset-three-key-threshold = <0 80 220 400>;
+        mediatek,eint0-forced-ival;
+        mediatek,mic-gnd-swap-gpios = <&pio 153 GPIO_ACTIVE_HIGH>;
+        mediatek,mic-gnd-swap-threshold-microvolt = <601000>;
+        mediatek,mic-gnd-swap-settle-us = <2000>;
+        io-channels = <&pmic_auxadc 9>;
+        io-channel-names = "pmic_accdet";
+        nvmem = <&pmic_efuse>;
+        nvmem-names = "mt63xx-accdet-efuse";
+    };
