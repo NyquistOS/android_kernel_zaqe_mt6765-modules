@@ -44,6 +44,7 @@
 #include <sound/pcm.h>
 #include <sound/jack.h>
 #include <sound/soc.h>
+#include <sound/tlv.h>
 #include <linux/math64.h>
 #if IS_ENABLED(CONFIG_MTK_AUXADC_INTF)
 #include <mt-plat/mtk_auxadc_intf.h>
@@ -4670,9 +4671,10 @@ static bool TurnOnADcPowerACC(int ADCType, bool enable)
 			Ana_Set_Reg(AUDDEC_ANA_CON12, 0x0100, 0x2500);
 			/* LCLDO_ENC remote sense */
 			Ana_Set_Reg(AUDDEC_ANA_CON12, 0x2500, 0x2500);
-			SetMicPGAGain();
 		}
 		mt6357_mic_bias_get(mt6357_adc_input(ADCType));
+		/* the gain was cleared when the preamplifier went down */
+		SetMicPGAGain();
 		if (ADCType == AUDIO_ANALOG_DEVICE_IN_ADC1) {
 			/* main and headset mic */
 			if (mCodec_data->mAudio_Ana_Mux
@@ -4897,9 +4899,10 @@ static bool TurnOnADcPowerDCC(int ADCType, bool enable, int ECMmode)
 			Ana_Set_Reg(AFE_DCCLK_CFG0, 0x0400, 0xffff);
 			Ana_Set_Reg(AFE_DCCLK_CFG0, 0x0401, 0xffff);
 			Ana_Set_Reg(AFE_DCCLK_CFG1, 0x0100, 0xffff);
-			SetMicPGAGain();
 		}
 		mt6357_mic_bias_get(mt6357_adc_input(ADCType));
+		/* the gain was cleared when the preamplifier went down */
+		SetMicPGAGain();
 		if (ADCType == AUDIO_ANALOG_DEVICE_IN_ADC1) {
 			/* main and headset mic */
 			/* Audio L preamplifier DC coupled, DCC precharge */
@@ -5471,70 +5474,47 @@ static int Audio_PreAmp2_Set(struct snd_kcontrol *kcontrol,
 		mCodec_data->mAudio_Ana_Mux[AUDIO_ANALOG_MUX_IN_PREAMP_2]);
 	return 0;
 }
-/* PGA1: PGA_L */
-static int Audio_PGA1_Get(struct snd_kcontrol *kcontrol,
-			  struct snd_ctl_elem_value *ucontrol)
+
+/*
+ * Uplink PGA gain, left (AIN0 or AIN1) and right (AIN2) preamplifier:
+ * RG_AUDPREAMPxGAIN, 0 to 24 dB in 6 dB steps.
+ */
+#define MT6357_UL_PGA_MAX	4
+
+static const DECLARE_TLV_DB_SCALE(ul_pga_tlv, 0, 600, 0);
+
+static int ul_pga_get(struct snd_kcontrol *kcontrol,
+		      struct snd_ctl_elem_value *ucontrol)
 {
-	ucontrol->value.enumerated.item[0] =
-	    mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP1];
+	ucontrol->value.integer.value[0] =
+		mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP1];
+	ucontrol->value.integer.value[1] =
+		mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP2];
 	return 0;
 }
-static int Audio_PGA1_Set(struct snd_kcontrol *kcontrol,
-			  struct snd_ctl_elem_value *ucontrol)
-{
-	unsigned int index = ucontrol->value.enumerated.item[0];
 
-	if (index >= ARRAY_SIZE(ADC_UL_PGA_GAIN))
+static int ul_pga_put(struct snd_kcontrol *kcontrol,
+		      struct snd_ctl_elem_value *ucontrol)
+{
+	long l = ucontrol->value.integer.value[0];
+	long r = ucontrol->value.integer.value[1];
+	int *vol = mCodec_data->mAudio_Ana_Volume;
+	bool changed;
+
+	if (l < 0 || l > MT6357_UL_PGA_MAX || r < 0 || r > MT6357_UL_PGA_MAX)
 		return -EINVAL;
 
-	Ana_Set_Reg(AUDENC_ANA_CON0, (index << 8), 0x0700);
-	mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP1] = index;
-	return 0;
-}
-/* PGA2: PGA_R */
-static int Audio_PGA2_Get(struct snd_kcontrol *kcontrol,
-			  struct snd_ctl_elem_value *ucontrol)
-{
-	ucontrol->value.enumerated.item[0] =
-	    mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP2];
-	return 0;
-}
-static int Audio_PGA2_Set(struct snd_kcontrol *kcontrol,
-			  struct snd_ctl_elem_value *ucontrol)
-{
-	unsigned int index = ucontrol->value.enumerated.item[0];
+	mutex_lock(&Ana_Power_Mutex);
+	changed = l != vol[AUDIO_ANALOG_VOLUME_MICAMP1] ||
+		  r != vol[AUDIO_ANALOG_VOLUME_MICAMP2];
+	vol[AUDIO_ANALOG_VOLUME_MICAMP1] = l;
+	vol[AUDIO_ANALOG_VOLUME_MICAMP2] = r;
+	SetMicPGAGain();
+	mutex_unlock(&Ana_Power_Mutex);
 
-	if (index >= ARRAY_SIZE(ADC_UL_PGA_GAIN))
-		return -EINVAL;
+	return changed;
+}
 
-	Ana_Set_Reg(AUDENC_ANA_CON1, index << 8, 0x0700);
-	mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP2] = index;
-	return 0;
-}
-static int Audio_PGA3_Get(struct snd_kcontrol *kcontrol,
-			  struct snd_ctl_elem_value *ucontrol)
-{
-	/* 6752 removed */
-	return 0;
-}
-static int Audio_PGA3_Set(struct snd_kcontrol *kcontrol,
-			  struct snd_ctl_elem_value *ucontrol)
-{
-	/* 6752 removed */
-	return 0;
-}
-static int Audio_PGA4_Get(struct snd_kcontrol *kcontrol,
-			  struct snd_ctl_elem_value *ucontrol)
-{
-	/* 6752 removed */
-	return 0;
-}
-static int Audio_PGA4_Set(struct snd_kcontrol *kcontrol,
-			  struct snd_ctl_elem_value *ucontrol)
-{
-	/* 6752 removed */
-	return 0;
-}
 static int Audio_MicSource2_Get(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_value *ucontrol)
 {
@@ -5972,14 +5952,9 @@ static const struct snd_kcontrol_new mt6357_UL_Codec_controls[] = {
 		     Audio_ADC3_Sel_Get, Audio_ADC3_Sel_Set),
 	SOC_ENUM_EXT("Audio_ADC_4_Sel", Audio_UL_Enum[8],
 		     Audio_ADC4_Sel_Get, Audio_ADC4_Sel_Set),
-	SOC_ENUM_EXT("Audio_PGA1_Setting", Audio_UL_Enum[9], Audio_PGA1_Get,
-		     Audio_PGA1_Set),
-	SOC_ENUM_EXT("Audio_PGA2_Setting", Audio_UL_Enum[10],
-		     Audio_PGA2_Get, Audio_PGA2_Set),
-	SOC_ENUM_EXT("Audio_PGA3_Setting", Audio_UL_Enum[11],
-		     Audio_PGA3_Get, Audio_PGA3_Set),
-	SOC_ENUM_EXT("Audio_PGA4_Setting", Audio_UL_Enum[12],
-		     Audio_PGA4_Get, Audio_PGA4_Set),
+	SOC_DOUBLE_EXT_TLV("PGA Capture Volume", SND_SOC_NOPM, 0, 1,
+			   MT6357_UL_PGA_MAX, 0, ul_pga_get, ul_pga_put,
+			   ul_pga_tlv),
 	SOC_ENUM_EXT("Audio_MicSource2_Setting", Audio_UL_Enum[14],
 		     Audio_MicSource2_Get,
 		     Audio_MicSource2_Set),
