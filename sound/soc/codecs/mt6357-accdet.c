@@ -75,6 +75,22 @@
 #define ACCDET_EINT_CMP_PLUG_DETECT	(ACCDET_EINT_VTH_2V4 | \
 					 ACCDET_EINT_PULLUP_2M)
 
+/* the plug comparator threshold set by ACCDET_EINT_CMP_PLUG_DETECT */
+#define ACCDET_EINT_PLUG_DETECT_MV	2400
+
+/* mic mode bits of AUDENC_ANA_CON10 */
+#define ACCDET_MIC_MODE_MASK		(RG_ACCDET_MODE_ANA11_MODE1 | \
+					 RG_ACCDET_MODE_ANA11_MODE2 | \
+					 RG_ACCDET_MODE_ANA11_MODE6)
+
+/*
+ * MICBIAS1 output for RG_AUDMICBIAS1VREF codes 0 to 6; code 7 is a test
+ * setting and is not used.
+ */
+static const unsigned int accdet_micbias1_mv[] = {
+	1700, 1800, 1900, 2000, 2100, 2500, 2600,
+};
+
 #define RET_LT_5K			(-1)
 #define RET_GT_5K			(0)
 
@@ -183,6 +199,10 @@ static bool accdet_hw_inited;
 static bool accdet_boot_plug_done;
 /* "mediatek,eint0-forced-ival": arm EINT0 from forced initial values */
 static bool accdet_eint0_forced_ival;
+/* set once probe has completed, for the codec driver's calls */
+static bool accdet_ready;
+/* serialises changes of the MICBIAS1 voltage (accdet_dts.mic_vol) */
+static DEFINE_MUTEX(accdet_micbias1_lock);
 #define ACCDET_INIT_WAIT_TIMER (10 * HZ)
 static struct timer_list accdet_init_timer;
 static void delay_init_timerhandler(struct timer_list *t);
@@ -1721,6 +1741,49 @@ static inline int ext_eint_setup(struct platform_device *platform_device)
 	return 0;
 }
 
+/* the AUDENC_ANA_CON10 value of a mic mode */
+static u32 accdet_mic_mode_val(unsigned int mic_mode)
+{
+	switch (mic_mode) {
+	case HEADSET_MODE_1:
+		return RG_ACCDET_MODE_ANA11_MODE1;
+	case HEADSET_MODE_2:
+		return RG_ACCDET_MODE_ANA11_MODE2;
+	case HEADSET_MODE_6:
+		return RG_ACCDET_MODE_ANA11_MODE6;
+	default:
+		return 0;
+	}
+}
+
+/*
+ * The MICBIAS1 settings that keep detection working in the mic mode.
+ *
+ * A mic mode that ties the plug comparator to the ACCDET pin
+ * (RG_EINTCONFIGACCDET) sees a removal as that pin rising above the
+ * comparator threshold. accdet keeps MICBIAS1 on while a plug is in, and
+ * once the plug is out it is MICBIAS1 that pulls the pin up, so a MICBIAS1
+ * at or below the threshold hides the removal. Key detection does not
+ * limit the setting: the PMIC scales its key reading by MICBIAS1, so the
+ * key thresholds hold at every voltage.
+ *
+ * Return: a mask of the RG_AUDMICBIAS1VREF codes allowed.
+ */
+static unsigned long accdet_micbias1_allowed(void)
+{
+	bool eint_on_pin = accdet_mic_mode_val(accdet_dts.mic_mode) &
+			   RG_EINTCONFIGACCDET_MASK_SFT;
+	unsigned long allowed = 0;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(accdet_micbias1_mv); i++)
+		if (!eint_on_pin ||
+		    accdet_micbias1_mv[i] > ACCDET_EINT_PLUG_DETECT_MV)
+			allowed |= BIT(i);
+
+	return allowed;
+}
+
 static int accdet_get_dts_data(void)
 {
 	int ret = 0;
@@ -1750,6 +1813,15 @@ static int accdet_get_dts_data(void)
 			"accdet-mic-mode", &accdet_dts.mic_mode);
 	if (ret)
 		accdet_dts.mic_mode = 2;
+
+	if (accdet_dts.mic_vol >= ARRAY_SIZE(accdet_micbias1_mv) ||
+	    !(accdet_micbias1_allowed() & BIT(accdet_dts.mic_vol))) {
+		unsigned int vol = fls(accdet_micbias1_allowed()) - 1;
+
+		pr_warn("accdet: accdet-mic-vol %u cannot be used in mic mode %u, using %u\n",
+			accdet_dts.mic_vol, accdet_dts.mic_mode, vol);
+		accdet_dts.mic_vol = vol;
+	}
 
 	accdet_eint0_forced_ival =
 		of_property_read_bool(node, "mediatek,eint0-forced-ival");
@@ -1997,34 +2069,21 @@ static void accdet_init_once(void)
 	accdet_write(ACCDET_RISE_DELAY_ADDR,
 		  (cust_pwm_deb->fall_delay << 15 | cust_pwm_deb->rise_delay));
 
-	/* config micbias voltage, micbias1 vref is only controlled by accdet
-	 * if we need 2.8V, config [12:13]
-	 */
-	reg = accdet_read(RG_AUDPWDBMICBIAS1_ADDR);
-	if (accdet_dts.mic_vol <= 7) {
-		/* micbias1 <= 2.7V */
-		accdet_write(RG_AUDPWDBMICBIAS1_ADDR,
-		reg | (accdet_dts.mic_vol<<RG_AUDMICBIAS1VREF_SFT));
-	}
+	/* MICBIAS1 voltage: accdet owns it, see mt6357_accdet_set_micbias1() */
+	mutex_lock(&accdet_micbias1_lock);
+	regmap_update_bits(accdet->regmap, RG_AUDMICBIAS1VREF_ADDR,
+			   RG_AUDMICBIAS1VREF_MASK_SFT,
+			   accdet_dts.mic_vol << RG_AUDMICBIAS1VREF_SFT);
+	mutex_unlock(&accdet_micbias1_lock);
+
 	/* mic mode setting */
-	reg = accdet_read(RG_AUDACCDETMICBIAS0PULLLOW_ADDR);
-	if (accdet_dts.mic_mode == HEADSET_MODE_1) {
-		/* ACC mode*/
-		accdet_write(RG_AUDACCDETMICBIAS0PULLLOW_ADDR,
-			reg | RG_ACCDET_MODE_ANA11_MODE1);
-	} else if (accdet_dts.mic_mode == HEADSET_MODE_2) {
-		/* DCC mode Low cost mode without internal bias*/
-		accdet_write(RG_AUDACCDETMICBIAS0PULLLOW_ADDR,
-			reg | RG_ACCDET_MODE_ANA11_MODE2);
-	} else if (accdet_dts.mic_mode == HEADSET_MODE_6) {
-		/* DCC mode Low cost mode with internal bias,
-		 * bit8 = 1 to use internal bias
-		 */
-		accdet_write(RG_AUDACCDETMICBIAS0PULLLOW_ADDR,
-			reg | RG_ACCDET_MODE_ANA11_MODE6);
+	regmap_update_bits(accdet->regmap, RG_AUDACCDETMICBIAS0PULLLOW_ADDR,
+			   ACCDET_MIC_MODE_MASK,
+			   accdet_mic_mode_val(accdet_dts.mic_mode));
+	/* DCC mode with internal bias: RG_AUDMICBIAS1DCSW1PEN as well */
+	if (accdet_dts.mic_mode == HEADSET_MODE_6)
 		accdet_update_bit(RG_AUDPWDBMICBIAS1_ADDR,
 				RG_AUDMICBIAS1DCSW1PEN_SFT);
-	}
 	/* enable analog fast discharge */
 	reg = accdet_read(RG_AUDSPARE_ADDR);
 	accdet_write(RG_AUDSPARE_ADDR, reg | RG_AUDSPARE_FSTDSCHRG_IMPR_EN |
@@ -2147,7 +2206,7 @@ int mt6357_accdet_init(struct snd_soc_component *component,
 {
 	int ret;
 
-	if (!accdet) {
+	if (!READ_ONCE(accdet_ready)) {
 		pr_notice("%s(): accdet not probed yet, skipping\n", __func__);
 		return 0;
 	}
@@ -2208,12 +2267,83 @@ EXPORT_SYMBOL_GPL(mt6357_accdet_init);
  */
 struct snd_soc_jack *mt6357_accdet_get_jack(void)
 {
-	if (!accdet || !accdet->jack.jack)
+	if (!READ_ONCE(accdet_ready) || !accdet->jack.jack)
 		return NULL;
 
 	return &accdet->jack;
 }
 EXPORT_SYMBOL_GPL(mt6357_accdet_get_jack);
+
+/* whether accdet is to be waited for: its node is there and enabled */
+static int accdet_not_ready(void)
+{
+	struct device_node *np;
+	bool available;
+
+	np = of_find_matching_node(NULL, accdet_of_match);
+	available = np && of_device_is_available(np);
+	of_node_put(np);
+
+	return available ? -EPROBE_DEFER : -ENODEV;
+}
+
+/**
+ * mt6357_accdet_get_micbias1 - the MICBIAS1 voltage accdet runs at
+ * @allowed: set to a mask of the RG_AUDMICBIAS1VREF codes that keep
+ *	detection working in the board's mic mode
+ *
+ * accdet owns the MICBIAS1 voltage: detection runs on it.
+ *
+ * Return: the RG_AUDMICBIAS1VREF code in use, -EPROBE_DEFER until accdet
+ * has probed, or -ENODEV if there is no accdet.
+ */
+int mt6357_accdet_get_micbias1(unsigned long *allowed)
+{
+	int vol;
+
+	if (!READ_ONCE(accdet_ready))
+		return accdet_not_ready();
+
+	mutex_lock(&accdet_micbias1_lock);
+	*allowed = accdet_micbias1_allowed();
+	vol = accdet_dts.mic_vol;
+	mutex_unlock(&accdet_micbias1_lock);
+
+	return vol;
+}
+EXPORT_SYMBOL_GPL(mt6357_accdet_get_micbias1);
+
+/**
+ * mt6357_accdet_set_micbias1 - set the MICBIAS1 voltage
+ * @vref: RG_AUDMICBIAS1VREF code, one of those mt6357_accdet_get_micbias1()
+ *	allows
+ *
+ * Return: 0, -EINVAL for a code that is not allowed, or the error of
+ * mt6357_accdet_get_micbias1().
+ */
+int mt6357_accdet_set_micbias1(unsigned int vref)
+{
+	int ret = 0;
+
+	if (!READ_ONCE(accdet_ready))
+		return accdet_not_ready();
+
+	mutex_lock(&accdet_micbias1_lock);
+	if (vref >= ARRAY_SIZE(accdet_micbias1_mv) ||
+	    !(accdet_micbias1_allowed() & BIT(vref))) {
+		ret = -EINVAL;
+		goto out;
+	}
+
+	accdet_dts.mic_vol = vref;
+	regmap_update_bits(accdet->regmap, RG_AUDMICBIAS1VREF_ADDR,
+			   RG_AUDMICBIAS1VREF_MASK_SFT,
+			   vref << RG_AUDMICBIAS1VREF_SFT);
+out:
+	mutex_unlock(&accdet_micbias1_lock);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(mt6357_accdet_set_micbias1);
 
 static int accdet_probe(struct platform_device *pdev)
 {
@@ -2464,6 +2594,7 @@ static int accdet_probe(struct platform_device *pdev)
 	}
 	atomic_set(&accdet_first, 1);
 	mod_timer(&accdet_init_timer, (jiffies + ACCDET_INIT_WAIT_TIMER));
+	WRITE_ONCE(accdet_ready, true);
 
 	// Mark variables as used to prevent warnings
 	(void)res;
@@ -2484,6 +2615,7 @@ err_chrdevregion:
 
 static int accdet_remove(struct platform_device *pdev)
 {
+	WRITE_ONCE(accdet_ready, false);
 	destroy_workqueue(accdet->eint_workqueue);
 	destroy_workqueue(accdet->dis_micbias_workqueue);
 	destroy_workqueue(accdet->accdet_workqueue);
