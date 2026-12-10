@@ -822,7 +822,6 @@ CONFIG_MTK_GAME=m
 # CONFIG_ARM64_HW_AFDBM is not set
 CONFIG_INPUT_GPIO_ROTARY_ENCODER=m
 CONFIG_KEYBOARD_GPIO=m
-CONFIG_KEYBOARD_GPIO_POLLED=m
 
 # 2^19 = 512K kernel ring buffer (Kconfig default is 17 = 128K).
 # The device logs ~8 lines/s steady-state, so 128K wrapped in ~15s and

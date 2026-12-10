@@ -64,7 +64,6 @@ mtk-kpd.ko
 hynitron_cstxxx.ko
 rotary_encoder.ko
 gpio_keys.ko
-gpio_keys_polled.ko
 mtk_iommu.ko
 mtk_iommu_util.ko
 iommu_secure.ko

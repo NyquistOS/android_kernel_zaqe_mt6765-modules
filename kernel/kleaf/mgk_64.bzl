@@ -90,7 +90,6 @@ mgk_64_module_outs = [
     "drivers/input/touchscreen/hynitron_cstxxx.ko",
     "drivers/input/misc/rotary_encoder.ko",
     "drivers/input/keyboard/gpio_keys.ko",
-    "drivers/input/keyboard/gpio_keys_polled.ko",
     # Video decoder (V4L2 stateless, no firmware) and its helpers.
     "drivers/media/platform/mediatek/vcodec/common/mtk-vcodec-common.ko",
     "drivers/media/platform/mediatek/vcodec/common/mtk-vcodec-dbgfs.ko",
@@ -102,7 +101,7 @@ mgk_64_module_outs = [
 ]
 
 # BF88/P30: mgk_64_module_outs holds device-specific in-tree modules (hynitron touch,
-# rotary_encoder, gpio_keys{,_polled}). These must NOT be in mgk_64_common_modules: that
+# rotary_encoder, gpio_keys). These must NOT be in mgk_64_common_modules: that
 # list feeds the pure-GKI/"ack" base kernel (mgk_64_k66_kernel_aarch64.user, module_implicit_outs
 # in mgk.bzl), which is configured with build_variant="ack" and drops device-specific Kconfigs
 # (hynitron -> not set), so it cannot produce them -> "Unable to find *.ko" build failure on -user.
