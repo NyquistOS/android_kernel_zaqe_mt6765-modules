@@ -1330,11 +1330,17 @@ enum {
 	UL_IIR_HW_LEVEL5,
 };
 
-bool set_chip_adc_in(unsigned int rate)
+int set_chip_adc_in(unsigned int rate)
 {
-	unsigned int dVoiceModeSelect = 0;
+	int dVoiceModeSelect;
 	unsigned int enable_iir = 1;
 	unsigned int afeAddaUlSrcCon0 = 0;	/* default value */
+
+	dVoiceModeSelect = adda_ul_rate_code(rate);
+	if (dVoiceModeSelect < 0) {
+		pr_err("%s(), no uplink rate code for %u Hz\n", __func__, rate);
+		return dVoiceModeSelect;
+	}
 
 	/* enable aud_pad_top fifo,
 	 * need set after GPIO enable, pmic miso clk on
@@ -1346,9 +1352,6 @@ bool set_chip_adc_in(unsigned int rate)
 
 	/* Using Internal ADC */
 	Afe_Set_Reg(AFE_ADDA_TOP_CON0, 0, 0x1);
-
-	dVoiceModeSelect =
-	    SampleRateTransform(rate, Soc_Aud_Digital_Block_ADDA_UL);
 
 	afeAddaUlSrcCon0 |= (dVoiceModeSelect << 17) & (0x7 << 17);
 	afeAddaUlSrcCon0 |= (enable_iir << 10) & (0x1 << 10);
@@ -1366,7 +1369,7 @@ bool set_chip_adc_in(unsigned int rate)
 	/* mtkaif_rxif_data_mode = 0, amic */
 	Afe_Set_Reg(AFE_ADDA_MTKAIF_RX_CFG0, 0x0, 0x1);
 
-	return true;
+	return 0;
 }
 EXPORT_SYMBOL(set_chip_adc_in);
 

@@ -75,6 +75,7 @@ static int cap_mem_blk_io;
 static int mtk_capture_probe(struct platform_device *pdev);
 static int mtk_capture_pcm_close(struct snd_soc_component *component,
 				 struct snd_pcm_substream *substream);
+static void mtk_capture_release_path(struct snd_pcm_substream *substream);
 static int mtk_afe_capture_component_probe(struct snd_soc_component *component);
 
 static const char *const capture_HD_input[] = {"Off", "On"};
@@ -263,9 +264,14 @@ static int mtk_capture_pcm_prepare(struct snd_soc_component *component,
 
 		if (GetMemoryPathEnable(Soc_Aud_Digital_Block_ADDA_UL) ==
 		    false) {
+			int ret = set_adc_in(substream->runtime->rate);
+
+			if (ret) {
+				RemoveMemifSubStream(cap_mem_blk, substream);
+				return ret;
+			}
 			SetMemoryPathEnable(Soc_Aud_Digital_Block_ADDA_UL,
 					    true);
-			set_adc_in(substream->runtime->rate);
 			set_adc_enable(true);
 		} else {
 			SetMemoryPathEnable(Soc_Aud_Digital_Block_ADDA_UL,
@@ -341,6 +347,19 @@ static int mtk_capture_pcm_hw_params(struct snd_soc_component *component,
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct snd_dma_buffer *dma_buf = &substream->dma_buffer;
 	int ret = 0;
+
+	/*
+	 * New parameters on a prepared stream: let go of the uplink, so
+	 * that the next prepare sets it up at the new rate.
+	 */
+	mtk_capture_release_path(substream);
+
+	ret = adda_ul_check_rate(params_rate(hw_params));
+	if (ret) {
+		dev_err(component->dev, "%s(), uplink cannot run at %u Hz: %d\n",
+			__func__, params_rate(hw_params), ret);
+		return ret;
+	}
 
 	dma_buf->dev.type = SNDRV_DMA_TYPE_DEV;
 	dma_buf->dev.dev = substream->pcm->card->dev;
@@ -438,10 +457,9 @@ static int mtk_capture_pcm_open(struct snd_soc_component *component,
 	return 0;
 }
 
-static int mtk_capture_pcm_close(struct snd_soc_component *component,
-				 struct snd_pcm_substream *substream)
+/* undo what prepare set up */
+static void mtk_capture_release_path(struct snd_pcm_substream *substream)
 {
-
 	if (mPrepareDone == true) {
 		if (!is_adc1_closed_before) {
 			SetMemoryPathEnable(Soc_Aud_Digital_Block_ADDA_UL,
@@ -481,6 +499,13 @@ static int mtk_capture_pcm_close(struct snd_soc_component *component,
 		EnableAfe(false);
 		mPrepareDone = false;
 	}
+}
+
+static int mtk_capture_pcm_close(struct snd_soc_component *component,
+				 struct snd_pcm_substream *substream)
+{
+
+	mtk_capture_release_path(substream);
 	AudDrv_Clk_Off();
 	vcore_dvfs(&vcore_dvfs_enable, true);
 	return 0;

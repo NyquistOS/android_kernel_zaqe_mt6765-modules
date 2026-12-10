@@ -36,6 +36,8 @@
  *                E X T E R N A L   R E F E R E N C E S
  *****************************************************************************/
 
+#include <sound/pcm_params.h>
+
 #include "mtk-auddrv-afe.h"
 #include "mtk-auddrv-ana.h"
 #include "mtk-auddrv-clk.h"
@@ -191,9 +193,9 @@ static struct snd_pcm_hardware mtk_uldlloopback_hardware = {
 	.info = (SNDRV_PCM_INFO_MMAP | SNDRV_PCM_INFO_INTERLEAVED |
 		 SNDRV_PCM_INFO_RESUME | SNDRV_PCM_INFO_MMAP_VALID),
 	.formats = SND_SOC_STD_MT_FMTS,
-	.rates = SOC_HIGH_USE_RATE,
-	.rate_min = SOC_NORMAL_USE_RATE_MIN,
-	.rate_max = SOC_NORMAL_USE_RATE_MAX,
+	.rates = SOC_ADDA_UL_RATES,
+	.rate_min = SOC_ADDA_UL_RATE_MIN,
+	.rate_max = SOC_ADDA_UL_RATE_MAX,
 	.channels_min = SOC_NORMAL_USE_CHANNELS_MIN,
 	.channels_max = SOC_NORMAL_USE_CHANNELS_MAX,
 	.buffer_bytes_max = Dl1_MAX_BUFFER_SIZE,
@@ -204,8 +206,8 @@ static struct snd_pcm_hardware mtk_uldlloopback_hardware = {
 };
 
 static struct snd_pcm_hw_constraint_list constraints_sample_rates = {
-	.count = ARRAY_SIZE(soc_high_supported_sample_rates),
-	.list = soc_high_supported_sample_rates,
+	.count = ARRAY_SIZE(soc_adda_ul_supported_sample_rates),
+	.list = soc_adda_ul_supported_sample_rates,
 	.mask = 0,
 };
 
@@ -453,8 +455,8 @@ static int mtk_uldlloopback_pcm_hw_params(struct snd_soc_component *component,
 					  struct snd_pcm_substream *substream,
 					  struct snd_pcm_hw_params *hw_params)
 {
-	int ret = 0;
-	return ret;
+	/* the loop runs from the ADDA uplink at the stream's rate */
+	return adda_ul_check_rate(params_rate(hw_params));
 }
 
 static int mtk_uldlloopback_pcm_hw_free(struct snd_soc_component *component,

@@ -73,7 +73,9 @@ bool set_chip_afe_enable(bool enable);
 bool Set2ndI2SOutAttribute(uint32_t sampleRate);
 bool Set2ndI2SOut(struct audio_digital_i2s *DigtalI2S);
 bool Set2ndI2SOutEnable(bool benable);
-bool set_adc_in(unsigned int rate);
+int adda_ul_rate_code(unsigned int rate);
+int adda_ul_check_rate(unsigned int rate);
+int set_adc_in(unsigned int rate);
 bool set_adc2_in(unsigned int rate);
 bool setDmicPath(bool _enable);
 
@@ -152,7 +154,7 @@ bool SetoutputConnectionFormat(unsigned int ConnectionFormat,
 
 int set_memif_pbuf_size(int aud_blk, enum memif_pbuf_size pbuf_size);
 
-bool set_chip_adc_in(unsigned int rate);
+int set_chip_adc_in(unsigned int rate);
 bool set_chip_adc2_in(unsigned int rate);
 bool setChipDmicPath(bool _enable, unsigned int sample_rate);
 

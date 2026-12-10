@@ -164,7 +164,6 @@ static kal_uint32 Get_Mem_MaxCopySize(enum soc_aud_digital_block MemBlock);
 static unsigned int GeneralSampleRateTransform(unsigned int sampleRate);
 static unsigned int DAIMEMIFSampleRateTransform(unsigned int sampleRate);
 static unsigned int ADDADLSampleRateTransform(unsigned int sampleRate);
-static unsigned int ADDAULSampleRateTransform(unsigned int sampleRate);
 static unsigned int MDSampleRateTransform(unsigned int sampleRate);
 
 /*
@@ -751,8 +750,6 @@ unsigned int SampleRateTransform(unsigned int sampleRate,
 	switch (audBlock) {
 	case Soc_Aud_Digital_Block_ADDA_DL:
 		return ADDADLSampleRateTransform(sampleRate);
-	case Soc_Aud_Digital_Block_ADDA_UL:
-		return ADDAULSampleRateTransform(sampleRate);
 	case Soc_Aud_Digital_Block_MEM_MOD_DAI:
 	case Soc_Aud_Digital_Block_MEM_DAI:
 		return DAIMEMIFSampleRateTransform(sampleRate);
@@ -855,9 +852,19 @@ unsigned int ADDADLSampleRateTransform(unsigned int sampleRate)
 	}
 }
 
-unsigned int ADDAULSampleRateTransform(unsigned int sampleRate)
+/**
+ * adda_ul_rate_code() - rate code of the ADDA uplink for a frame rate
+ * @rate: frame rate
+ *
+ * The ADDA uplink takes the PMIC ADC samples over MTKAIF at 8, 16, 32 or
+ * 48 kHz, the rates the MT6357 uplink has; AFE_ADDA_UL_SRC_CON0[19:17]
+ * codes them 0 to 3.
+ *
+ * Return: the code, or -EINVAL for any other rate.
+ */
+int adda_ul_rate_code(unsigned int rate)
 {
-	switch (sampleRate) {
+	switch (rate) {
 	case 8000:
 		return Soc_Aud_ADDA_UL_SAMPLERATE_8K;
 	case 16000:
@@ -866,16 +873,34 @@ unsigned int ADDAULSampleRateTransform(unsigned int sampleRate)
 		return Soc_Aud_ADDA_UL_SAMPLERATE_32K;
 	case 48000:
 		return Soc_Aud_ADDA_UL_SAMPLERATE_48K;
-	case 96000:
-		return Soc_Aud_ADDA_UL_SAMPLERATE_96K;
-	case 192000:
-		return Soc_Aud_ADDA_UL_SAMPLERATE_192K;
 	default:
-		pr_warn("[AudioWarn] %s() sampleRate(%d) is invalid, use 48kHz(24bit)!!!\n",
-			__func__, sampleRate);
-		return Soc_Aud_ADDA_UL_SAMPLERATE_48K;
+		return -EINVAL;
 	}
 }
+EXPORT_SYMBOL(adda_ul_rate_code);
+
+/**
+ * adda_ul_check_rate() - check that a stream can use the ADDA uplink
+ * @rate: frame rate of the stream
+ *
+ * The uplink runs at one rate for all of its users: a stream that joins a
+ * running uplink must ask for the rate it runs at.
+ *
+ * Return: 0 if the stream can use the uplink, -EINVAL for a rate the
+ * uplink does not have, -EBUSY for a rate other than the one it runs at.
+ */
+int adda_ul_check_rate(unsigned int rate)
+{
+	if (adda_ul_rate_code(rate) < 0)
+		return -EINVAL;
+
+	if (GetMemoryPathEnable(Soc_Aud_Digital_Block_ADDA_UL) &&
+	    mtk_dais[Soc_Aud_Digital_Block_ADDA_UL].sample_rate != rate)
+		return -EBUSY;
+
+	return 0;
+}
+EXPORT_SYMBOL(adda_ul_check_rate);
 
 unsigned int MDSampleRateTransform(unsigned int sampleRate)
 {
@@ -1109,11 +1134,16 @@ bool SetExtI2SAdcInEnable(bool bEnable)
 }
 EXPORT_SYMBOL(SetExtI2SAdcInEnable);
 
-bool set_adc_in(unsigned int rate)
+int set_adc_in(unsigned int rate)
 {
-	mtk_dais[Soc_Aud_Digital_Block_ADDA_UL].sample_rate = rate;
+	int ret;
 
-	return set_chip_adc_in(rate);
+	ret = set_chip_adc_in(rate);
+	if (ret)
+		return ret;
+
+	mtk_dais[Soc_Aud_Digital_Block_ADDA_UL].sample_rate = rate;
+	return 0;
 }
 EXPORT_SYMBOL(set_adc_in);
 

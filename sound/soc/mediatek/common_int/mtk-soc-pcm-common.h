@@ -159,6 +159,18 @@ static const unsigned int soc_i2s1_supported_sample_rates[13] = {
 	8000,  11025, 12000, 16000, 22050,  24000,  32000,
 	44100, 48000, 88200, 96000, 176400, 192000};
 
+/*
+ * Rates of the ADDA uplink, which takes the MT6357 ADC samples over MTKAIF:
+ * the rates the PMIC uplink has and AFE_ADDA_UL_SRC_CON0 has a code for.
+ */
+#define SOC_ADDA_UL_RATES                                                      \
+	(SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_16000 | SNDRV_PCM_RATE_32000 |   \
+	 SNDRV_PCM_RATE_48000)
+#define SOC_ADDA_UL_RATE_MIN 8000
+#define SOC_ADDA_UL_RATE_MAX 48000
+static const unsigned int soc_adda_ul_supported_sample_rates[4] = {
+	8000, 16000, 32000, 48000};
+
 /* Conventional and unconventional channels supported */
 static const unsigned int soc_multiple_supported_channels[3] = {1, 2, 4};
 
