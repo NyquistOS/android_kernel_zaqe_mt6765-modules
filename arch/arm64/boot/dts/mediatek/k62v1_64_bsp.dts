@@ -166,6 +166,15 @@
 	pinctrl-names = "default", "state_eint_as_int";
 	pinctrl-0 = <&accdet_pins_default>;
 	pinctrl-1 = <&accdet_pins_eint_as_int>;
+
+	/*
+	 * GPIO153 switches the jack's mic and ground contacts. A plug whose
+	 * mic reads shorted is measured with the switch both ways; the board's
+	 * firmware takes the mic as there from 601 mV, 2 ms after switching.
+	 */
+	mediatek,mic-gnd-swap-gpios = <&pio 153 GPIO_ACTIVE_HIGH>;
+	mediatek,mic-gnd-swap-threshold-microvolt = <601000>;
+	mediatek,mic-gnd-swap-settle-us = <2000>;
 	status = "okay";
 };
 &pio {
@@ -187,6 +196,17 @@
  * ACCDET_CON1 bit 3, EINT0_SEQ_INIT (EINT0_EN is bit 2, set separately).
  */
 /* accdet end */
+
+/*
+ * Uplink: the onboard mic on AIN0, biased by MICBIAS0, and the headset mic
+ * on AIN1, biased by MICBIAS1 from the jack, both AC coupled. Targeted by
+ * path, which the bootloader skips if its tree has no such node.
+ */
+&{/pwrap@1000d000/main_pmic/pmic_codec} {
+	mediatek,micbias0-microvolt = <1900000>;
+	mediatek,mic0-mode = "acc";
+	mediatek,mic1-mode = "acc";
+};
 
 /*
  * AUDIO GPIO standardization
