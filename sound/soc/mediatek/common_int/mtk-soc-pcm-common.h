@@ -143,6 +143,18 @@ static const unsigned int soc_high_supported_sample_rates[14] = {
 	8000,  11025, 12000, 16000, 22050,  24000,  32000,
 	44100, 48000, 88200, 96000, 176400, 192000, 260000};
 
+/*
+ * Rates of the external I2S1 output (AFE_I2S_CON3): the rate codes that the
+ * audio PLLs clock exactly, APLL1 (180.6336 MHz) for the 11.025 kHz family
+ * and APLL2 (196.608 MHz) for the 8 kHz family, divided by 128 * fs for
+ * MCLK. The 260 kHz code is a 26 MHz rate no APLL divides into, and the
+ * I2S rate field has no 352.8 kHz or 384 kHz code.
+ */
+#define SOC_I2S1_RATE_MAX 192000
+static const unsigned int soc_i2s1_supported_sample_rates[13] = {
+	8000,  11025, 12000, 16000, 22050,  24000,  32000,
+	44100, 48000, 88200, 96000, 176400, 192000};
+
 /* Conventional and unconventional channels supported */
 static const unsigned int soc_multiple_supported_channels[3] = {1, 2, 4};
 

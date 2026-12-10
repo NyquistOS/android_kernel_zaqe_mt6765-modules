@@ -166,7 +166,7 @@ static struct snd_pcm_hardware mtk_deep_buffer_dl_hardware = {
 	.formats = SND_SOC_I2S1_DL_FMTS,
 	.rates = SOC_HIGH_USE_RATE,
 	.rate_min = SOC_HIGH_USE_RATE_MIN,
-	.rate_max = SOC_HIGH_USE_RATE_MAX,
+	.rate_max = SOC_I2S1_RATE_MAX,
 	.channels_min = SOC_NORMAL_USE_CHANNELS_MIN,
 	.channels_max = SOC_NORMAL_USE_CHANNELS_MAX,
 	.buffer_bytes_max = SOC_HIFI_DEEP_BUFFER_SIZE,
@@ -265,8 +265,8 @@ static int mtk_deep_buffer_dl_hw_free(struct snd_soc_component *component,
 }
 
 static struct snd_pcm_hw_constraint_list constraints_sample_rates = {
-	.count = ARRAY_SIZE(soc_high_supported_sample_rates),
-	.list = soc_high_supported_sample_rates,
+	.count = ARRAY_SIZE(soc_i2s1_supported_sample_rates),
+	.list = soc_i2s1_supported_sample_rates,
 	.mask = 0,
 };
 

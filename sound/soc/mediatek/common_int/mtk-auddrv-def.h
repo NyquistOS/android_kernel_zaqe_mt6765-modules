@@ -112,6 +112,7 @@
 #define MT_SOC_HDMI_NAME "mt-soc-hdmidai-driver"
 #define MT_SOC_I2S0_NAME "mt-soc-i2s0dai-driver"
 #define MT_SOC_I2S0DL1_NAME "mt-soc-i2s0dl1dai-driver"
+#define MT_SOC_DEEP_BUFFER_DL_NAME "mt-soc-deep-buffer-dl-dai-driver"
 #define MT_SOC_DL1SCPSPK_NAME "mt-soc-dl1scpspkdai-driver"
 #define MT_SOC_SCPVOICE_NAME "mt-soc-scpvoicedai-driver"
 #define MT_SOC_MRGRX_NAME "mt-soc-mrgrxdai-driver"
