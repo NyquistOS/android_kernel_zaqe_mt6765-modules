@@ -85,6 +85,14 @@
 	 SNDRV_PCM_FMTBIT_S32_LE | SNDRV_PCM_FMTBIT_S32_BE |                   \
 	 SNDRV_PCM_FMTBIT_U32_LE | SNDRV_PCM_FMTBIT_U32_BE)
 
+/*
+ * Formats the I2S1 (external DAC) playback front ends really handle:
+ * S16_LE, and S32_LE with the 24 significant bits MSB-aligned as ALSA
+ * defines it. The memif cannot fetch big-endian, unsigned or packed data.
+ */
+#define SND_SOC_I2S1_DL_FMTS                                                   \
+	(SNDRV_PCM_FMTBIT_S16_LE | SNDRV_PCM_FMTBIT_S32_LE)
+
 #define SND_SOC_STD_MT_FMTS                                                    \
 	(SNDRV_PCM_FMTBIT_S16_LE | SNDRV_PCM_FMTBIT_S16_BE |                   \
 	 SNDRV_PCM_FMTBIT_U16_LE | SNDRV_PCM_FMTBIT_U16_BE)

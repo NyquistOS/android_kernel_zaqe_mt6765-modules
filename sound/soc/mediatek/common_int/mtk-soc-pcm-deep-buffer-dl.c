@@ -163,7 +163,7 @@ static const struct snd_kcontrol_new deep_buffer_dl_controls[] = {
 static struct snd_pcm_hardware mtk_deep_buffer_dl_hardware = {
 	.info = (SNDRV_PCM_INFO_MMAP | SNDRV_PCM_INFO_INTERLEAVED |
 		 SNDRV_PCM_INFO_RESUME | SNDRV_PCM_INFO_MMAP_VALID),
-	.formats = SND_SOC_ADV_MT_FMTS,
+	.formats = SND_SOC_I2S1_DL_FMTS,
 	.rates = SOC_HIGH_USE_RATE,
 	.rate_min = SOC_HIGH_USE_RATE_MIN,
 	.rate_max = SOC_HIGH_USE_RATE_MAX,
@@ -227,7 +227,10 @@ static int mtk_deep_buffer_dl_hw_params(struct snd_soc_component *component,
 	    AllocateAudioSram(&substream->runtime->dma_addr,
 			      &substream->runtime->dma_area,
 			      substream->runtime->dma_bytes, substream,
-			      params_format(hw_params), false) == 0) {
+			      params_format(hw_params),
+			      /* Compact SRAM would repack S32 as 8_24. */
+			      params_format(hw_params) ==
+				SNDRV_PCM_FORMAT_S32_LE) == 0) {
 		SetHighAddr(deep_buffer_mem_blk, false,
 			    substream->runtime->dma_addr);
 	} else {
@@ -387,11 +390,12 @@ static int mtk_deep_buffer_dl_prepare(struct snd_soc_component *component,
 		if (runtime->rate > 48000)
 			deep_buffer_dl_hdoutput = 1;
 
-		if (runtime->format == SNDRV_PCM_FORMAT_S32_LE ||
-		    runtime->format == SNDRV_PCM_FORMAT_U32_LE) {
+		if (runtime->format == SNDRV_PCM_FORMAT_S32_LE) {
+			/* S32_LE carries its 24 significant bits in the top of
+			 * the word: fetch MSB-aligned (HDALIGN=1), not as 8_24. */
 			SetMemIfFetchFormatPerSample(
 				deep_buffer_mem_blk,
-				AFE_WLEN_32_BIT_ALIGN_8BIT_0_24BIT_DATA);
+				AFE_WLEN_32_BIT_ALIGN_24BIT_DATA_8BIT_0);
 			SetConnectionFormat(OUTPUT_DATA_FORMAT_24BIT,
 					    Soc_Aud_AFE_IO_Block_I2S1_DAC);
 			SetConnectionFormat(OUTPUT_DATA_FORMAT_24BIT,
