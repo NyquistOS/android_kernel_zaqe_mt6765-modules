@@ -5006,8 +5006,9 @@ enum preamp_input_select {
 	NUM_PREAMP_INPUT_SELECT,
 };
 /* OPEN:0, IN_ADC1: 1, IN_ADC2:2, IN_ADC3:3 */
+/* RG_AUDPREAMP[LR]GAIN: 0 to 24 dB in 6 dB steps; codes 5-7 are unspecified */
 static const char *const ADC_UL_PGA_GAIN[] = {
-	"0Db", "6Db", "12Db", "18Db", "24Db", "30Db" };
+	"0Db", "6Db", "12Db", "18Db", "24Db" };
 static const char *const Pmic_Digital_Mux[] = {
 	"ADC1", "ADC2", "ADC3", "ADC4" };
 static const char *const Adc_Input_Sel[] = { "idle", "AIN", "Preamp" };
@@ -5361,54 +5362,40 @@ static int Audio_PreAmp2_Set(struct snd_kcontrol *kcontrol,
 static int Audio_PGA1_Get(struct snd_kcontrol *kcontrol,
 			  struct snd_ctl_elem_value *ucontrol)
 {
-	/* pr_debug("Audio_AmpR_Get = %d\n",
-	 * mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP1]);
-	 */
-	ucontrol->value.integer.value[0] =
+	ucontrol->value.enumerated.item[0] =
 	    mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP1];
 	return 0;
 }
 static int Audio_PGA1_Set(struct snd_kcontrol *kcontrol,
 			  struct snd_ctl_elem_value *ucontrol)
 {
-	int index = 0;
+	unsigned int index = ucontrol->value.enumerated.item[0];
 
-	if (ucontrol->value.enumerated.item[0] >
-	    ARRAY_SIZE(ADC_UL_PGA_GAIN)) {
-		pr_debug("return -EINVAL\n");
+	if (index >= ARRAY_SIZE(ADC_UL_PGA_GAIN))
 		return -EINVAL;
-	}
-	index = ucontrol->value.integer.value[0];
+
 	Ana_Set_Reg(AUDENC_ANA_CON0, (index << 8), 0x0700);
-	mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP1] =
-	    ucontrol->value.integer.value[0];
+	mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP1] = index;
 	return 0;
 }
 /* PGA2: PGA_R */
 static int Audio_PGA2_Get(struct snd_kcontrol *kcontrol,
 			  struct snd_ctl_elem_value *ucontrol)
 {
-	/* pr_debug("Audio_PGA2_Get = %d\n",
-	 * mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP2]);
-	 */
-	ucontrol->value.integer.value[0] =
+	ucontrol->value.enumerated.item[0] =
 	    mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP2];
 	return 0;
 }
 static int Audio_PGA2_Set(struct snd_kcontrol *kcontrol,
 			  struct snd_ctl_elem_value *ucontrol)
 {
-	int index = 0;
+	unsigned int index = ucontrol->value.enumerated.item[0];
 
-	if (ucontrol->value.enumerated.item[0] >
-	    ARRAY_SIZE(ADC_UL_PGA_GAIN)) {
-		pr_debug("return -EINVAL\n");
+	if (index >= ARRAY_SIZE(ADC_UL_PGA_GAIN))
 		return -EINVAL;
-	}
-	index = ucontrol->value.integer.value[0];
+
 	Ana_Set_Reg(AUDENC_ANA_CON1, index << 8, 0x0700);
-	mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP2] =
-	    ucontrol->value.integer.value[0];
+	mCodec_data->mAudio_Ana_Volume[AUDIO_ANALOG_VOLUME_MICAMP2] = index;
 	return 0;
 }
 static int Audio_PGA3_Get(struct snd_kcontrol *kcontrol,
