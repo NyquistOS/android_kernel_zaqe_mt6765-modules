@@ -91,6 +91,9 @@ mtk-vcodec-common.ko
 mtk-vcodec-dbgfs.ko
 mtk-vcodec-dec.ko
 mtk_jpeg.ko
+kfifo_buf.ko
+industrialio-triggered-buffer.ko
+msa311.ko
 atf_logger.ko
 mtk_cpuidle.ko
 mcdi.ko

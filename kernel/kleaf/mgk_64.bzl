@@ -90,6 +90,7 @@ mgk_64_module_outs = [
     "drivers/input/touchscreen/hynitron_cstxxx.ko",
     "drivers/input/misc/rotary_encoder.ko",
     "drivers/input/keyboard/gpio_keys.ko",
+    "drivers/iio/accel/msa311.ko",
     # Video decoder (V4L2 stateless, no firmware) and its helpers.
     "drivers/media/platform/mediatek/vcodec/common/mtk-vcodec-common.ko",
     "drivers/media/platform/mediatek/vcodec/common/mtk-vcodec-dbgfs.ko",
