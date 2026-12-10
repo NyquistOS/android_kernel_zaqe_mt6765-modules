@@ -5,6 +5,7 @@
  */
 
 #include <linux/of_gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/of.h>
 #include <linux/of_irq.h>
 #include <linux/of_device.h>
@@ -155,6 +156,13 @@ struct mt63xx_accdet_data {
 	u32 moisture_vdd_offset;
 	u32 moisture_offset;
 	u32 moisture_eint_offset;
+	/*
+	 * Mic/ground swap switch on the jack's two sleeve contacts, for
+	 * headsets of either pinout (CTIA, OMTP); NULL without one.
+	 */
+	struct gpio_desc *mic_gnd_swap;
+	u32 mic_gnd_swap_uv;
+	u32 mic_gnd_swap_settle_us;
 };
 static struct mt63xx_accdet_data *accdet;
 
@@ -633,7 +641,8 @@ static bool accdet_timeout_ns(u64 start_time_ns, u64 timeout_time_ns)
 	return true;
 }
 
-static u32 accdet_get_auxadc(void)
+/* the ACCDET AUXADC reading in mV, offset-corrected, or a negative error */
+static int accdet_read_auxadc_mv(void)
 {
 	int vol = 0, ret = 0;
 
@@ -654,6 +663,11 @@ static u32 accdet_get_auxadc(void)
 	else
 		vol -= accdet->auxadc_offset;
 	return vol;
+}
+
+static u32 accdet_get_auxadc(void)
+{
+	return accdet_read_auxadc_mv();
 }
 
 static void accdet_get_efuse(void)
@@ -1205,6 +1219,9 @@ static void eint_work_callback(struct work_struct *work)
 			ACCDET_CMP_PWM_IDLE_SFT, 0x7, 0x7);
 		disable_accdet();
 		headset_plug_out();
+		/* the next plug starts from the switch's rest position */
+		if (accdet->mic_gnd_swap)
+			gpiod_set_value_cansleep(accdet->mic_gnd_swap, 0);
 		accdet_eint0_arm();
 	}
 
@@ -1251,6 +1268,42 @@ void accdet_set_debounce(int state, unsigned int debounce)
 	}
 }
 
+/* is the mic bias up at the swap switch's position: a mic on the contact */
+static bool accdet_mic_gnd_swap_try(int value)
+{
+	int mv;
+
+	gpiod_set_value_cansleep(accdet->mic_gnd_swap, value);
+	fsleep(accdet->mic_gnd_swap_settle_us);
+
+	mv = accdet_read_auxadc_mv();
+	pr_info("accdet mic/ground swap %s: %d mV\n",
+		value ? "active" : "inactive", mv);
+
+	return mv >= 0 && mv * 1000 >= accdet->mic_gnd_swap_uv;
+}
+
+/*
+ * The mic contact reads as shorted to ground (AB = 00): a 3-pole plug, or
+ * a headset whose mic and ground sit the other way round on the sleeve.
+ * With a swap switch, look for the mic bias in both of its positions, and
+ * keep the one that shows a mic.
+ *
+ * Return: true if a mic was found.
+ */
+static bool accdet_mic_gnd_swap_find_mic(void)
+{
+	if (!accdet->mic_gnd_swap)
+		return false;
+
+	if (accdet_mic_gnd_swap_try(1))
+		return true;
+	if (accdet_mic_gnd_swap_try(0))
+		return true;
+
+	return false;
+}
+
 static inline void check_cable_type(void)
 {
 	u32 cur_AB = 0;
@@ -1263,13 +1316,26 @@ static inline void check_cable_type(void)
 	switch (accdet->accdet_status) {
 	case PLUG_OUT:
 		if (cur_AB == ACCDET_STATE_AB_00) {
+			bool mic = false;
+
 			mutex_lock(&accdet->res_lock);
 			if (accdet->eint_sync_flag) {
-				accdet->cable_type = HEADSET_NO_MIC;
-				accdet->accdet_status = HOOK_SWITCH;
+				mic = accdet_mic_gnd_swap_find_mic();
+				if (mic) {
+					accdet->accdet_status = MIC_BIAS;
+					accdet->cable_type = HEADSET_MIC;
+					accdet_set_debounce(accdet_state011,
+						cust_pwm_deb->debounce3 * 30);
+				} else {
+					accdet->cable_type = HEADSET_NO_MIC;
+					accdet->accdet_status = HOOK_SWITCH;
+				}
 			} else
 				pr_notice("accdet hp has been plug-out\n");
 			mutex_unlock(&accdet->res_lock);
+			if (mic)
+				accdet_set_debounce(accdet_state000,
+					button_press_debounce);
 		} else if (cur_AB == ACCDET_STATE_AB_01) {
 			mutex_lock(&accdet->res_lock);
 			if (accdet->eint_sync_flag) {
@@ -2416,6 +2482,27 @@ static int accdet_probe(struct platform_device *pdev)
 	}
 
 	accdet_get_efuse();
+
+	/* rest position: the pinout the jack is wired for */
+	accdet->mic_gnd_swap = devm_gpiod_get_optional(&pdev->dev,
+						       "mediatek,mic-gnd-swap",
+						       GPIOD_OUT_LOW);
+	if (IS_ERR(accdet->mic_gnd_swap))
+		return dev_err_probe(&pdev->dev,
+				     PTR_ERR(accdet->mic_gnd_swap),
+				     "failed to get the mic/ground swap GPIO\n");
+	if (accdet->mic_gnd_swap) {
+		ret = of_property_read_u32(pdev->dev.of_node,
+				"mediatek,mic-gnd-swap-threshold-microvolt",
+				&accdet->mic_gnd_swap_uv);
+		if (!ret)
+			ret = of_property_read_u32(pdev->dev.of_node,
+					"mediatek,mic-gnd-swap-settle-us",
+					&accdet->mic_gnd_swap_settle_us);
+		if (ret)
+			return dev_err_probe(&pdev->dev, ret,
+					     "mic/ground swap needs its threshold and settle time\n");
+	}
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	accdet->regmap = dev_get_regmap(pdev->dev.parent, NULL);
