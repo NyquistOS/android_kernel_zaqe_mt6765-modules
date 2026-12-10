@@ -126,6 +126,14 @@ mgk_64_module_outs = [
     "drivers/input/misc/rotary_encoder.ko",
     "drivers/input/keyboard/gpio_keys.ko",
     "drivers/input/keyboard/gpio_keys_polled.ko",
+    # Video decoder (V4L2 stateless, no firmware) and its helpers.
+    "drivers/media/platform/mediatek/vcodec/common/mtk-vcodec-common.ko",
+    "drivers/media/platform/mediatek/vcodec/common/mtk-vcodec-dbgfs.ko",
+    "drivers/media/platform/mediatek/vcodec/decoder/mtk-vcodec-dec.ko",
+    "drivers/media/platform/mediatek/vcodec/decoder/mtk-vcodec-dec-hw.ko",
+    "drivers/media/platform/mediatek/vcodec/encoder/mtk-vcodec-enc.ko",
+    "drivers/media/v4l2-core/v4l2-h264.ko",
+    "drivers/media/v4l2-core/v4l2-vp9.ko",
 ]
 
 # BF88/P30: mgk_64_module_outs holds device-specific in-tree modules (hynitron touch,
@@ -3280,11 +3288,15 @@ def get_overlay_modules_list():
         mgk_64_device_modules.remove("drivers/misc/mediatek/trusted_mem/ffa_v11.ko")
         mgk_64_device_modules.remove("drivers/tee/teei/510/isee-ffa.ko")
 
-        mgk_64_device_modules.append("drivers/misc/mediatek/videocodec/vcodec_kernel_common_driver.ko")
-        mgk_64_device_modules.append("drivers/misc/mediatek/videocodec/vcodec_kernel_driver-v1.ko")
+        # Video decoding uses the in-tree V4L2 driver (mgk_64_module_outs)
+        # instead of the vendor codec drivers.
         mgk_64_device_modules.remove("drivers/misc/mediatek/vdec_fmt/vdec-fmt.ko")
+        mgk_64_device_modules.remove("drivers/media/platform/mtk-vcodec/mtk-vcodec-common.ko")
+        mgk_64_device_modules.remove("drivers/media/platform/mtk-vcodec/mtk-vcodec-dec-v1.ko")
         mgk_64_device_modules.remove("drivers/media/platform/mtk-vcodec/mtk-vcodec-dec-v2.ko")
+        mgk_64_device_modules.remove("drivers/media/platform/mtk-vcodec/mtk-vcodec-enc-v1.ko")
         mgk_64_device_modules.remove("drivers/media/platform/mtk-vcodec/mtk-vcodec-enc-v2.ko")
+        mgk_64_device_modules.remove("drivers/media/platform/mtk-vcu/mtk-vcu.ko")
 
         mgk_64_device_modules.remove("drivers/soc/mediatek/mtk-mmdvfs-v3.ko")
 
