@@ -93,8 +93,16 @@ static DEFINE_MUTEX(Ana_buf_Ctrl_Mutex);
 static DEFINE_MUTEX(Ana_Clk_Mutex);
 static DEFINE_MUTEX(Ana_Power_Mutex);
 static DEFINE_MUTEX(AudAna_lock);
-static int mAudio_Analog_Mic1_mode = AUDIO_ANALOGUL_MODE_ACC;
-static int mAudio_Analog_Mic2_mode = AUDIO_ANALOGUL_MODE_ACC;
+/* uplink inputs: preamplifier L takes AIN0 or AIN1, preamplifier R AIN2 */
+enum {
+	MT6357_AIN0,
+	MT6357_AIN1,
+	MT6357_AIN2,
+	MT6357_AIN_NUM,
+};
+
+/* how each input is wired, AUDIO_ANALOGUL_MODE_*: mediatek,micN-mode */
+static int mic_in_mode[MT6357_AIN_NUM];
 static int mAudio_Analog_Mic3_mode = AUDIO_ANALOGUL_MODE_ACC;
 static int mAudio_Analog_Mic4_mode = AUDIO_ANALOGUL_MODE_ACC;
 enum {
@@ -4592,7 +4600,7 @@ static bool TurnOnADcPowerACC(int ADCType, bool enable)
 				/* Audio L preamplifier input sel :
 				 * AIN0. Enable audio L PGA
 				 */
-				Ana_Set_Reg(AUDENC_ANA_CON0, 0x0041, 0x00c1);
+				Ana_Set_Reg(AUDENC_ANA_CON0, 0x0041, 0x00c3);
 				usleep_range(1000, 1020);
 				/* Audio L ADC input sel :
 				 * L PGA. Enable audio L ADC
@@ -4604,7 +4612,7 @@ static bool TurnOnADcPowerACC(int ADCType, bool enable)
 				/* Audio L preamplifier input sel :
 				 * AIN1. Enable audio L PGA
 				 */
-				Ana_Set_Reg(AUDENC_ANA_CON0, 0x0081, 0x00c1);
+				Ana_Set_Reg(AUDENC_ANA_CON0, 0x0081, 0x00c3);
 				usleep_range(1000, 1020);
 				/* Audio L ADC input sel :
 				 * L PGA. Enable audio L ADC
@@ -4617,7 +4625,7 @@ static bool TurnOnADcPowerACC(int ADCType, bool enable)
 			/* Audio R preamplifier input sel :
 			 * AIN2. Enable audio R PGA
 			 */
-			Ana_Set_Reg(AUDENC_ANA_CON1, 0x00c1, 0x00c1);
+			Ana_Set_Reg(AUDENC_ANA_CON1, 0x00c1, 0x00c3);
 			usleep_range(1000, 1020);
 			/* Audio R ADC input sel : R PGA. Enable audio R ADC */
 			Ana_Set_Reg(AUDENC_ANA_CON1, 0x50c1, 0xf000);
@@ -4856,8 +4864,8 @@ static bool TurnOnADcPowerDCC(int ADCType, bool enable, int ECMmode)
 		}
 		if (ADCType == AUDIO_ANALOG_DEVICE_IN_ADC1) {
 			/* main and headset mic */
-			/* Audio L preamplifier DCC precharge */
-			Ana_Set_Reg(AUDENC_ANA_CON0, 0x0004, 0x1 << 2);
+			/* Audio L preamplifier DC coupled, DCC precharge */
+			Ana_Set_Reg(AUDENC_ANA_CON0, 0x0006, 0x0006);
 			if (mCodec_data->mAudio_Ana_Mux
 				[AUDIO_MICSOURCE_MUX_IN_1] == 0) {
 				/* "ADC1", main_mic */
@@ -4887,8 +4895,8 @@ static bool TurnOnADcPowerDCC(int ADCType, bool enable, int ECMmode)
 			/* Audio L preamplifier DCC precharge off */
 			Ana_Set_Reg(AUDENC_ANA_CON0, 0x0, 0x1 << 2);
 		} else if (ADCType == AUDIO_ANALOG_DEVICE_IN_ADC2) {
-			/* Audio R preamplifier DCC precharge */
-			Ana_Set_Reg(AUDENC_ANA_CON1, 0x0004, 0x1 << 2);
+			/* Audio R preamplifier DC coupled, DCC precharge */
+			Ana_Set_Reg(AUDENC_ANA_CON1, 0x0006, 0x0006);
 			/* ref mic */
 			/* Audio R preamplifier input sel :
 			 * AIN2. Enable audio R PGA
@@ -5054,6 +5062,46 @@ static const struct soc_enum Audio_UL_Enum[] = {
 	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(ADC_function), ADC_function),
 };
 
+/* the input on an uplink ADC: L takes the selected mic, R takes AIN2 */
+static unsigned int mt6357_adc_input(int adc)
+{
+	if (adc == AUDIO_ANALOG_DEVICE_IN_ADC2)
+		return MT6357_AIN2;
+
+	return mCodec_data->mAudio_Ana_Mux[AUDIO_MICSOURCE_MUX_IN_1] ?
+	       MT6357_AIN1 : MT6357_AIN0;
+}
+
+/* power an uplink ADC up or down the way its input is wired */
+static void mt6357_adc_power(int adc, bool enable)
+{
+	int mode = mic_in_mode[mt6357_adc_input(adc)];
+
+	if (!enable)
+		mCodec_data->mAudio_Ana_DevicePower[adc] = false;
+
+	switch (mode) {
+	case AUDIO_ANALOGUL_MODE_ACC:
+		TurnOnADcPowerACC(adc, enable);
+		break;
+	case AUDIO_ANALOGUL_MODE_DCC:
+		TurnOnADcPowerDCC(adc, enable, 0);
+		break;
+	case AUDIO_ANALOGUL_MODE_DMIC:
+		TurnOnADcPowerDmic(adc, enable);
+		break;
+	case AUDIO_ANALOGUL_MODE_DCCECMDIFF:
+		TurnOnADcPowerDCC(adc, enable, 1);
+		break;
+	case AUDIO_ANALOGUL_MODE_DCCECMSINGLE:
+		TurnOnADcPowerDCC(adc, enable, 2);
+		break;
+	}
+
+	if (enable)
+		mCodec_data->mAudio_Ana_DevicePower[adc] = true;
+}
+
 static bool amic_dcc_tuning_enable;
 
 static int Audio_UL_AMIC_DCC_Get(struct snd_kcontrol *kcontrol,
@@ -5088,46 +5136,12 @@ static int Audio_ADC1_Get(struct snd_kcontrol *kcontrol,
 static int Audio_ADC1_Set(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_value *ucontrol)
 {
+	bool enable = !!ucontrol->value.integer.value[0];
+
 	mutex_lock(&Ana_Power_Mutex);
-	if (ucontrol->value.integer.value[0]) {
-		if (mAudio_Analog_Mic1_mode == AUDIO_ANALOGUL_MODE_ACC)
-			TurnOnADcPowerACC(AUDIO_ANALOG_DEVICE_IN_ADC1, true);
-		else if (mAudio_Analog_Mic1_mode == AUDIO_ANALOGUL_MODE_DCC)
-			TurnOnADcPowerDCC(AUDIO_ANALOG_DEVICE_IN_ADC1, true,
-					  0);
-		else if (mAudio_Analog_Mic1_mode == AUDIO_ANALOGUL_MODE_DMIC)
-			TurnOnADcPowerDmic(AUDIO_ANALOG_DEVICE_IN_ADC1, true);
-		else if (mAudio_Analog_Mic1_mode ==
-			 AUDIO_ANALOGUL_MODE_DCCECMDIFF)
-			TurnOnADcPowerDCC(AUDIO_ANALOG_DEVICE_IN_ADC1, true,
-					  1);
-		else if (mAudio_Analog_Mic1_mode ==
-			 AUDIO_ANALOGUL_MODE_DCCECMSINGLE)
-			TurnOnADcPowerDCC(AUDIO_ANALOG_DEVICE_IN_ADC1, true,
-					  2);
-		mCodec_data->mAudio_Ana_DevicePower
-			[AUDIO_ANALOG_DEVICE_IN_ADC1] =
-		    ucontrol->value.integer.value[0];
-	} else {
-		mCodec_data->mAudio_Ana_DevicePower
-			[AUDIO_ANALOG_DEVICE_IN_ADC1] =
-		    ucontrol->value.integer.value[0];
-		if (mAudio_Analog_Mic1_mode == AUDIO_ANALOGUL_MODE_ACC)
-			TurnOnADcPowerACC(AUDIO_ANALOG_DEVICE_IN_ADC1, false);
-		else if (mAudio_Analog_Mic1_mode == AUDIO_ANALOGUL_MODE_DCC)
-			TurnOnADcPowerDCC(AUDIO_ANALOG_DEVICE_IN_ADC1, false,
-					  0);
-		else if (mAudio_Analog_Mic1_mode == AUDIO_ANALOGUL_MODE_DMIC)
-			TurnOnADcPowerDmic(AUDIO_ANALOG_DEVICE_IN_ADC1, false);
-		else if (mAudio_Analog_Mic1_mode ==
-			 AUDIO_ANALOGUL_MODE_DCCECMDIFF)
-			TurnOnADcPowerDCC(AUDIO_ANALOG_DEVICE_IN_ADC1, false,
-					  1);
-		else if (mAudio_Analog_Mic1_mode ==
-			 AUDIO_ANALOGUL_MODE_DCCECMSINGLE)
-			TurnOnADcPowerDCC(AUDIO_ANALOG_DEVICE_IN_ADC1, false,
-					  2);
-	}
+	if (enable != !!mCodec_data->mAudio_Ana_DevicePower
+				[AUDIO_ANALOG_DEVICE_IN_ADC1])
+		mt6357_adc_power(AUDIO_ANALOG_DEVICE_IN_ADC1, enable);
 	mutex_unlock(&Ana_Power_Mutex);
 	return 0;
 }
@@ -5145,46 +5159,12 @@ static int Audio_ADC2_Get(struct snd_kcontrol *kcontrol,
 static int Audio_ADC2_Set(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_value *ucontrol)
 {
+	bool enable = !!ucontrol->value.integer.value[0];
+
 	mutex_lock(&Ana_Power_Mutex);
-	if (ucontrol->value.integer.value[0]) {
-		if (mAudio_Analog_Mic2_mode == AUDIO_ANALOGUL_MODE_ACC)
-			TurnOnADcPowerACC(AUDIO_ANALOG_DEVICE_IN_ADC2, true);
-		else if (mAudio_Analog_Mic2_mode == AUDIO_ANALOGUL_MODE_DCC)
-			TurnOnADcPowerDCC(AUDIO_ANALOG_DEVICE_IN_ADC2, true,
-					  0);
-		else if (mAudio_Analog_Mic2_mode == AUDIO_ANALOGUL_MODE_DMIC)
-			TurnOnADcPowerDmic(AUDIO_ANALOG_DEVICE_IN_ADC2, true);
-		else if (mAudio_Analog_Mic2_mode ==
-			 AUDIO_ANALOGUL_MODE_DCCECMDIFF)
-			TurnOnADcPowerDCC(AUDIO_ANALOG_DEVICE_IN_ADC2, true,
-					  1);
-		else if (mAudio_Analog_Mic2_mode ==
-			 AUDIO_ANALOGUL_MODE_DCCECMSINGLE)
-			TurnOnADcPowerDCC(AUDIO_ANALOG_DEVICE_IN_ADC2, true,
-					  2);
-		mCodec_data->mAudio_Ana_DevicePower
-			[AUDIO_ANALOG_DEVICE_IN_ADC2] =
-		    ucontrol->value.integer.value[0];
-	} else {
-		mCodec_data->mAudio_Ana_DevicePower
-			[AUDIO_ANALOG_DEVICE_IN_ADC2] =
-		    ucontrol->value.integer.value[0];
-		if (mAudio_Analog_Mic2_mode == AUDIO_ANALOGUL_MODE_ACC)
-			TurnOnADcPowerACC(AUDIO_ANALOG_DEVICE_IN_ADC2, false);
-		else if (mAudio_Analog_Mic2_mode == AUDIO_ANALOGUL_MODE_DCC)
-			TurnOnADcPowerDCC(AUDIO_ANALOG_DEVICE_IN_ADC2, false,
-					  0);
-		else if (mAudio_Analog_Mic2_mode == AUDIO_ANALOGUL_MODE_DMIC)
-			TurnOnADcPowerDmic(AUDIO_ANALOG_DEVICE_IN_ADC2, false);
-		else if (mAudio_Analog_Mic2_mode ==
-			 AUDIO_ANALOGUL_MODE_DCCECMDIFF)
-			TurnOnADcPowerDCC(AUDIO_ANALOG_DEVICE_IN_ADC2, false,
-					  1);
-		else if (mAudio_Analog_Mic2_mode ==
-			 AUDIO_ANALOGUL_MODE_DCCECMSINGLE)
-			TurnOnADcPowerDCC(AUDIO_ANALOG_DEVICE_IN_ADC2, false,
-					  2);
-	}
+	if (enable != !!mCodec_data->mAudio_Ana_DevicePower
+				[AUDIO_ANALOG_DEVICE_IN_ADC2])
+		mt6357_adc_power(AUDIO_ANALOG_DEVICE_IN_ADC2, enable);
 	mutex_unlock(&Ana_Power_Mutex);
 	return 0;
 }
@@ -5489,65 +5469,37 @@ static int Audio_MicSource4_Set(struct snd_kcontrol *kcontrol,
 	/* 6752 removed */
 	return 0;
 }
-/* Mic ACC/DCC Mode Setting */
+/*
+ * Mic ACC/DCC mode: how the inputs are wired, which the device tree gives
+ * (mediatek,micN-mode). The controls show the mode of the input each
+ * preamplifier takes, and accept only that.
+ */
 static int Audio_Mic1_Mode_Select_Get(struct snd_kcontrol *kcontrol,
 				      struct snd_ctl_elem_value *ucontrol)
 {
-	/* pr_debug("%s() mAudio_Analog_Mic1_mode = %d\n",
-	 * __func__, mAudio_Analog_Mic1_mode);
-	 */
-	ucontrol->value.integer.value[0] = mAudio_Analog_Mic1_mode;
+	ucontrol->value.enumerated.item[0] =
+		mic_in_mode[mt6357_adc_input(AUDIO_ANALOG_DEVICE_IN_ADC1)];
 	return 0;
 }
 static int Audio_Mic1_Mode_Select_Set(struct snd_kcontrol *kcontrol,
 				      struct snd_ctl_elem_value *ucontrol)
 {
-	if (ucontrol->value.enumerated.item[0] >
-	    ARRAY_SIZE(Audio_AnalogMic_Mode)) {
-		pr_debug("return -EINVAL\n");
+	if (ucontrol->value.enumerated.item[0] !=
+	    mic_in_mode[mt6357_adc_input(AUDIO_ANALOG_DEVICE_IN_ADC1)])
 		return -EINVAL;
-	}
-	mAudio_Analog_Mic1_mode = ucontrol->value.integer.value[0];
-	/* pr_debug("%s() mAudio_Analog_Mic1_mode = %d\n",
-	 * __func__, mAudio_Analog_Mic1_mode);
-	 */
-	if (mAudio_Analog_Mic1_mode != AUDIO_ANALOGUL_MODE_ACC) {
-		/* Audio L preamplifier DCCEN */
-		Ana_Set_Reg(AUDENC_ANA_CON0,
-			    0x1 << 1, 0x1 << 1);
-	} else {
-		Ana_Set_Reg(AUDENC_ANA_CON0,
-			    0x1 << 0, 0x1 << 1);
-	}
 	return 0;
 }
 static int Audio_Mic2_Mode_Select_Get(struct snd_kcontrol *kcontrol,
 				      struct snd_ctl_elem_value *ucontrol)
 {
-	/* pr_debug("%s()  = %d\n", __func__, mAudio_Analog_Mic2_mode); */
-	ucontrol->value.integer.value[0] = mAudio_Analog_Mic2_mode;
+	ucontrol->value.enumerated.item[0] = mic_in_mode[MT6357_AIN2];
 	return 0;
 }
 static int Audio_Mic2_Mode_Select_Set(struct snd_kcontrol *kcontrol,
 				      struct snd_ctl_elem_value *ucontrol)
 {
-	if (ucontrol->value.enumerated.item[0] >
-	    ARRAY_SIZE(Audio_AnalogMic_Mode)) {
-		pr_debug("return -EINVAL\n");
+	if (ucontrol->value.enumerated.item[0] != mic_in_mode[MT6357_AIN2])
 		return -EINVAL;
-	}
-	mAudio_Analog_Mic2_mode = ucontrol->value.integer.value[0];
-	/* pr_debug("%s() mAudio_Analog_Mic2_mode = %d\n",
-	 * __func__, mAudio_Analog_Mic2_mode);
-	 */
-	if (mAudio_Analog_Mic2_mode != AUDIO_ANALOGUL_MODE_ACC)  {
-		/* Audio R preamplifier DCCEN */
-		Ana_Set_Reg(AUDENC_ANA_CON1,
-			    0x1 << 1, 0x1 << 1);
-	} else {
-		Ana_Set_Reg(AUDENC_ANA_CON1,
-			    0x1 << 0, 0x1 << 1);
-	}
 	return 0;
 }
 static int Audio_Mic3_Mode_Select_Get(struct snd_kcontrol *kcontrol,
@@ -6059,6 +6011,59 @@ static const struct snd_soc_component_driver mt6357_component_driver = {
 	.read = mt6357_component_read,
 	.write = mt6357_component_write,
 };
+/*
+ * How each input is wired, from mediatek,mic0-mode to mediatek,mic2-mode:
+ * AC coupled through capacitors ("acc", the default), DC coupled ("dcc"),
+ * or DC coupled with the electret mic biased from the PMIC, differentially
+ * or single ended ("dcc-ecm-diff", "dcc-ecm-single"). The PMIC has the
+ * switches for the electret modes on MICBIAS0, which feeds AIN0 and AIN2,
+ * only.
+ */
+static int mt6357_parse_mic_modes(struct device *dev)
+{
+	static const struct {
+		const char *name;
+		int mode;
+	} modes[] = {
+		{ "acc", AUDIO_ANALOGUL_MODE_ACC },
+		{ "dcc", AUDIO_ANALOGUL_MODE_DCC },
+		{ "dcc-ecm-diff", AUDIO_ANALOGUL_MODE_DCCECMDIFF },
+		{ "dcc-ecm-single", AUDIO_ANALOGUL_MODE_DCCECMSINGLE },
+	};
+	static const char *const props[MT6357_AIN_NUM] = {
+		"mediatek,mic0-mode",
+		"mediatek,mic1-mode",
+		"mediatek,mic2-mode",
+	};
+	const char *prop, *name;
+	int in, i, ret;
+
+	for (in = 0; in < MT6357_AIN_NUM; in++) {
+		prop = props[in];
+		mic_in_mode[in] = AUDIO_ANALOGUL_MODE_ACC;
+
+		ret = of_property_read_string(dev->of_node, prop, &name);
+		if (ret == -EINVAL)
+			continue;
+		if (ret)
+			return dev_err_probe(dev, ret, "bad %s\n", prop);
+
+		for (i = 0; i < ARRAY_SIZE(modes); i++)
+			if (!strcmp(name, modes[i].name))
+				break;
+		if (i == ARRAY_SIZE(modes) ||
+		    (in == MT6357_AIN1 &&
+		     modes[i].mode != AUDIO_ANALOGUL_MODE_ACC &&
+		     modes[i].mode != AUDIO_ANALOGUL_MODE_DCC))
+			return dev_err_probe(dev, -EINVAL,
+					     "%s: no mode \"%s\" on this input\n",
+					     prop, name);
+		mic_in_mode[in] = modes[i].mode;
+	}
+
+	return 0;
+}
+
 static int mtk_codec_dev_probe(struct platform_device *pdev)
 {
 	struct mt6397_chip *mt6397 = dev_get_drvdata(pdev->dev.parent);
@@ -6152,6 +6157,10 @@ static int mtk_codec_dev_probe(struct platform_device *pdev)
 		pr_debug("%s(), always_pull_down_enable = %d always_pull_low_off = %d\n",
 				 __func__, always_pull_down_enable,
 				 always_pull_low_off);
+
+		ret = mt6357_parse_mic_modes(&pdev->dev);
+		if (ret)
+			return ret;
 	} else {
 		pr_debug("%s(), pdev->dev.of_node = NULL!!!\n", __func__);
 	}
