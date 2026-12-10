@@ -119,7 +119,10 @@
  * above survive power cycles in the register caches.
  *
  * f(XI) comes from the "clocks" property; without it the driver measures
- * it from the DPLL ratio once a stream of known rate has locked.
+ * it from the DPLL ratio once a stream of known rate has locked. The DAI
+ * offers frame rates below f(XI) / 192, and at most 384 kHz with an
+ * external DVDD or 192 kHz on the internal regulator. Until f(XI) is
+ * known, it offers 192 kHz at most.
  */
 
 #include <linux/bitfield.h>
@@ -238,6 +241,16 @@
 #define ES9018K2M_XI_ASSUMED_HZ		27000000UL
 /* MCLK must exceed 192 * FSR in PCM normal mode (System Clock, p. 7). */
 #define ES9018K2M_MCLK_PER_FS		192
+/*
+ * The internal DVDD regulator limits XI to 50 MHz and FSR to 192 kHz; an
+ * external DVDD supply raises them to 100 MHz (p. 29, note 2) and 384 kHz.
+ */
+#define ES9018K2M_XI_MAX_HZ		100000000UL
+#define ES9018K2M_XI_MAX_INT_DVDD_HZ	50000000UL
+#define ES9018K2M_MAX_RATE		384000U
+#define ES9018K2M_MAX_RATE_INT_DVDD	192000U
+/* highest FSR offered while f(XI) is unknown */
+#define ES9018K2M_MAX_RATE_XI_UNKNOWN	192000U
 /* Above 96 kHz, stop_div must be 0 (register 10). */
 #define ES9018K2M_FAST_LOCK_MAX_RATE	96000
 
@@ -1725,23 +1738,38 @@ static int es9018k2m_add_channel_controls(struct snd_soc_component *component)
 
 /* DAI, for designs that put the DAC on a DAI link */
 
+/*
+ * Highest FSR the chips take: below f(XI) / 192, within the limit of the
+ * DVDD supply. While f(XI) is unknown (no "clocks" and nothing measured
+ * yet), stay at 192 kHz; higher rates need both a fast enough XI and an
+ * external DVDD, and are only offered once f(XI) shows they work.
+ */
+static unsigned int es9018k2m_max_rate(struct es9018k2m_priv *priv)
+{
+	unsigned int max = priv->dvdd ? ES9018K2M_MAX_RATE :
+					ES9018K2M_MAX_RATE_INT_DVDD;
+
+	if (!priv->xi_rate)
+		return min(max, ES9018K2M_MAX_RATE_XI_UNKNOWN);
+
+	return min_t(unsigned long, max,
+		     (priv->xi_rate - 1) / ES9018K2M_MCLK_PER_FS);
+}
+
 static int es9018k2m_startup(struct snd_pcm_substream *substream,
 			     struct snd_soc_dai *dai)
 {
 	struct es9018k2m_priv *priv =
 		snd_soc_component_get_drvdata(dai->component);
-	unsigned long max_rate;
+	unsigned int max_rate;
 
 	mutex_lock(&priv->lock);
-	max_rate = priv->xi_rate / ES9018K2M_MCLK_PER_FS;
+	max_rate = es9018k2m_max_rate(priv);
 	mutex_unlock(&priv->lock);
-
-	if (!max_rate)
-		return 0;
 
 	return snd_pcm_hw_constraint_minmax(substream->runtime,
 					    SNDRV_PCM_HW_PARAM_RATE, 8000,
-					    min(max_rate, 384000UL));
+					    max_rate);
 }
 
 static int es9018k2m_hw_params(struct snd_pcm_substream *substream,
@@ -1849,7 +1877,7 @@ static struct snd_soc_dai_driver es9018k2m_dai = {
 		.stream_name = "Playback",
 		.channels_min = 2,
 		.channels_max = 2,
-		/* any FSR below f(XI) / 192, see es9018k2m_startup() */
+		/* below f(XI) / 192, see es9018k2m_max_rate() */
 		.rates = SNDRV_PCM_RATE_CONTINUOUS,
 		.rate_min = 8000,
 		.rate_max = 384000,
@@ -2037,6 +2065,7 @@ static int es9018k2m_i2c_probe(struct i2c_client *i2c)
 {
 	struct device *dev = &i2c->dev;
 	struct es9018k2m_priv *priv;
+	unsigned long xi_max;
 	unsigned int i;
 	int ret;
 
@@ -2077,6 +2106,10 @@ static int es9018k2m_i2c_probe(struct i2c_client *i2c)
 	if (IS_ERR(priv->xi))
 		return dev_err_probe(dev, PTR_ERR(priv->xi), "no XI clock\n");
 	priv->xi_rate = clk_get_rate(priv->xi);
+	xi_max = priv->dvdd ? ES9018K2M_XI_MAX_HZ : ES9018K2M_XI_MAX_INT_DVDD_HZ;
+	if (priv->xi_rate > xi_max)
+		dev_warn(dev, "XI of %lu Hz is above the chips' %lu Hz limit\n",
+			 priv->xi_rate, xi_max);
 
 	/* reset asserted: the chips stay in standby until powered */
 	priv->reset = devm_gpiod_get_array_optional(dev, "reset",
