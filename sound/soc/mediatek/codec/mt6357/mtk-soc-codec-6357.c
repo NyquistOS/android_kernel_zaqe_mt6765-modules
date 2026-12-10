@@ -42,6 +42,7 @@
 #include <linux/sched.h>
 #include <sound/core.h>
 #include <sound/pcm.h>
+#include <sound/jack.h>
 #include <sound/soc.h>
 #include <linux/math64.h>
 #if IS_ENABLED(CONFIG_MTK_AUXADC_INTF)
@@ -5126,6 +5127,109 @@ static void mt6357_adc_power(int adc, bool enable)
 		mCodec_data->mAudio_Ana_DevicePower[adc] = true;
 }
 
+/*
+ * Mic selection for the left preamplifier: the onboard mic (AIN0), the
+ * headset mic (AIN1), or automatically the headset mic while the jack
+ * reports a microphone and the onboard mic otherwise.
+ */
+enum {
+	MIC_SELECT_AUTO,
+	MIC_SELECT_ONBOARD,
+	MIC_SELECT_HEADSET,
+};
+
+static const char *const mic_select_texts[] = {
+	"Automatic", "Onboard", "Headset",
+};
+
+static SOC_ENUM_SINGLE_EXT_DECL(mic_select_enum, mic_select_texts);
+
+static unsigned int mic_select = MIC_SELECT_AUTO;
+static struct snd_soc_jack *mic_jack;
+
+static unsigned int mt6357_mic_select_input(void)
+{
+	switch (mic_select) {
+	case MIC_SELECT_ONBOARD:
+		return MT6357_AIN0;
+	case MIC_SELECT_HEADSET:
+		return MT6357_AIN1;
+	default:
+		if (mic_jack && (READ_ONCE(mic_jack->status) &
+				 SND_JACK_MICROPHONE))
+			return MT6357_AIN1;
+		return MT6357_AIN0;
+	}
+}
+
+/*
+ * Put the left preamplifier on the selected input, powering the ADC down
+ * and up again around the change if it runs. Ana_Power_Mutex held.
+ */
+static void mt6357_mic_route(void)
+{
+	unsigned int in = mt6357_mic_select_input();
+	bool on = mCodec_data->mAudio_Ana_DevicePower
+			[AUDIO_ANALOG_DEVICE_IN_ADC1];
+
+	if (in == mt6357_adc_input(AUDIO_ANALOG_DEVICE_IN_ADC1))
+		return;
+
+	if (on)
+		mt6357_adc_power(AUDIO_ANALOG_DEVICE_IN_ADC1, false);
+	mCodec_data->mAudio_Ana_Mux[AUDIO_MICSOURCE_MUX_IN_1] =
+		in == MT6357_AIN1;
+	if (on)
+		mt6357_adc_power(AUDIO_ANALOG_DEVICE_IN_ADC1, true);
+}
+
+static void mt6357_mic_route_work(struct work_struct *work)
+{
+	mutex_lock(&Ana_Power_Mutex);
+	if (mCodec_data)
+		mt6357_mic_route();
+	mutex_unlock(&Ana_Power_Mutex);
+}
+
+static DECLARE_WORK(mic_route_work, mt6357_mic_route_work);
+
+/* the jack changed: follow it, out of the reporter's context */
+static int mt6357_mic_jack_event(struct notifier_block *nb,
+				 unsigned long status, void *data)
+{
+	schedule_work(&mic_route_work);
+	return NOTIFY_OK;
+}
+
+static struct notifier_block mic_jack_nb = {
+	.notifier_call = mt6357_mic_jack_event,
+};
+
+static int mic_select_get(struct snd_kcontrol *kcontrol,
+			  struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.enumerated.item[0] = mic_select;
+	return 0;
+}
+
+static int mic_select_put(struct snd_kcontrol *kcontrol,
+			  struct snd_ctl_elem_value *ucontrol)
+{
+	unsigned int item = ucontrol->value.enumerated.item[0];
+	bool changed;
+
+	if (item >= ARRAY_SIZE(mic_select_texts))
+		return -EINVAL;
+
+	mutex_lock(&Ana_Power_Mutex);
+	changed = item != mic_select;
+	mic_select = item;
+	mt6357_mic_route();
+	mutex_unlock(&Ana_Power_Mutex);
+
+	return changed;
+}
+
 static bool amic_dcc_tuning_enable;
 
 static int Audio_UL_AMIC_DCC_Get(struct snd_kcontrol *kcontrol,
@@ -5164,8 +5268,11 @@ static int Audio_ADC1_Set(struct snd_kcontrol *kcontrol,
 
 	mutex_lock(&Ana_Power_Mutex);
 	if (enable != !!mCodec_data->mAudio_Ana_DevicePower
-				[AUDIO_ANALOG_DEVICE_IN_ADC1])
+				[AUDIO_ANALOG_DEVICE_IN_ADC1]) {
+		if (enable)
+			mt6357_mic_route();
 		mt6357_adc_power(AUDIO_ANALOG_DEVICE_IN_ADC1, enable);
+	}
 	mutex_unlock(&Ana_Power_Mutex);
 	return 0;
 }
@@ -5426,35 +5533,6 @@ static int Audio_PGA4_Set(struct snd_kcontrol *kcontrol,
 			  struct snd_ctl_elem_value *ucontrol)
 {
 	/* 6752 removed */
-	return 0;
-}
-static int Audio_MicSource1_Get(struct snd_kcontrol *kcontrol,
-				struct snd_ctl_elem_value *ucontrol)
-{
-	/* pr_debug("Audio_MicSource1_Get = %d\n",
-	 * mCodec_data->mAudio_Ana_Mux[AUDIO_MICSOURCE_MUX_IN_1]);
-	 */
-	ucontrol->value.integer.value[0] =
-		mCodec_data->mAudio_Ana_Mux[AUDIO_MICSOURCE_MUX_IN_1];
-	return 0;
-}
-static int Audio_MicSource1_Set(struct snd_kcontrol *kcontrol,
-				struct snd_ctl_elem_value *ucontrol)
-{
-	/* ADC1 Mic source selection,
-	 * "ADC1" is main_mic, "ADC2" is headset_mic
-	 */
-	int index __maybe_unused = 0;
-
-	if (ucontrol->value.enumerated.item[0] >
-	    ARRAY_SIZE(Pmic_Digital_Mux)) {
-		pr_debug("return -EINVAL\n");
-		return -EINVAL;
-	}
-	index = ucontrol->value.integer.value[0];
-	/* pr_debug("%s() index = %d done\n", __func__, index); */
-	mCodec_data->mAudio_Ana_Mux[AUDIO_MICSOURCE_MUX_IN_1] =
-		ucontrol->value.integer.value[0];
 	return 0;
 }
 static int Audio_MicSource2_Get(struct snd_kcontrol *kcontrol,
@@ -5873,6 +5951,8 @@ static const struct snd_kcontrol_new mt6357_UL_Codec_controls[] = {
 		     micbias0_vref_get, micbias0_vref_put),
 	SOC_ENUM_EXT("Mic Bias 1 Voltage", micbias1_vref_enum,
 		     micbias1_vref_get, micbias1_vref_put),
+	SOC_ENUM_EXT("Mic Select", mic_select_enum,
+		     mic_select_get, mic_select_put),
 	SOC_ENUM_EXT("Audio_ADC_1_Switch", Audio_UL_Enum[0], Audio_ADC1_Get,
 		     Audio_ADC1_Set),
 	SOC_ENUM_EXT("Audio_ADC_2_Switch", Audio_UL_Enum[1], Audio_ADC2_Get,
@@ -5900,9 +5980,6 @@ static const struct snd_kcontrol_new mt6357_UL_Codec_controls[] = {
 		     Audio_PGA3_Get, Audio_PGA3_Set),
 	SOC_ENUM_EXT("Audio_PGA4_Setting", Audio_UL_Enum[12],
 		     Audio_PGA4_Get, Audio_PGA4_Set),
-	SOC_ENUM_EXT("Audio_MicSource1_Setting", Audio_UL_Enum[13],
-		     Audio_MicSource1_Get,
-		     Audio_MicSource1_Set),
 	SOC_ENUM_EXT("Audio_MicSource2_Setting", Audio_UL_Enum[14],
 		     Audio_MicSource2_Get,
 		     Audio_MicSource2_Set),
@@ -6115,9 +6192,24 @@ static int mt6357_component_write(struct snd_soc_component *component,
 	return 0;
 }
 
+/* the headset jack, which the automatic mic selection follows */
+static int mt6357_component_set_jack(struct snd_soc_component *component,
+				     struct snd_soc_jack *jack, void *data)
+{
+	if (mic_jack)
+		snd_soc_jack_notifier_unregister(mic_jack, &mic_jack_nb);
+	mic_jack = jack;
+	if (jack)
+		snd_soc_jack_notifier_register(jack, &mic_jack_nb);
+
+	schedule_work(&mic_route_work);
+	return 0;
+}
+
 static const struct snd_soc_component_driver mt6357_component_driver = {
 	.name = CODEC_MT6357_NAME,
 	.probe = mt6357_component_probe,
+	.set_jack = mt6357_component_set_jack,
 	.read = mt6357_component_read,
 	.write = mt6357_component_write,
 };
@@ -6350,8 +6442,15 @@ static int mtk_codec_dev_probe(struct platform_device *pdev)
 
 static void mtk_codec_dev_remove(struct platform_device *pdev)
 {
+	if (mic_jack)
+		snd_soc_jack_notifier_unregister(mic_jack, &mic_jack_nb);
+	mic_jack = NULL;
+	cancel_work_sync(&mic_route_work);
+
 	/* devres frees the state after this */
+	mutex_lock(&Ana_Power_Mutex);
 	mCodec_data = NULL;
+	mutex_unlock(&Ana_Power_Mutex);
 }
 
 static const struct of_device_id mt6357_of_match[] = {
