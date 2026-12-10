@@ -6,6 +6,7 @@ package(
 
 
 load("//build/bazel_mgk_rules:mgk.bzl", "define_mgk")
+load("//build/kernel/kleaf:kernel.bzl", "kernel_dtstree")
 
 mgk_kmi_symbol_list = "//kernel-6.6:android/abi_gki_aarch64_mtk"
 
@@ -30,6 +31,22 @@ filegroup(
             "include/dtc/**",
         ]),
 )
+
+# Device trees, built by the device kernel build.
+kernel_dtstree(
+    name = "mgk_dtstree",
+    srcs = glob([
+        "arch/arm64/boot/dts/**",
+        "include/dt-bindings/**",
+    ]),
+    makefile = "arch/arm64/boot/dts/mediatek/Makefile",
+)
+
+# ZAQE P30: SoC device tree and board overlay.
+mgk_64_dtbs = [
+    "mt6765.dtb",
+    "k62v1_64_bsp.dtb",
+]
 
 # mgk_64_k66
 load("//kernel_device_modules-6.6:kernel/kleaf/mgk_64.bzl",
@@ -72,4 +89,6 @@ define_mgk(
     device_user_modules = mgk_64_device_user_modules,
     platform_device_user_modules = mgk_64_platform_device_user_modules,
     symbol_list = mgk_kmi_symbol_list,
+    dtstree = ":mgk_dtstree",
+    dtbs = mgk_64_dtbs,
 )
