@@ -1,5 +1,4 @@
 cmdq-test.ko
-gps_drv_stp.ko
 met_backlight_api.ko
 met_emi_api.ko
 met_gpu_adv_api.ko
