@@ -64,46 +64,15 @@ static int mtk_pcm_I2S0dl1_close(struct snd_soc_component *component,
 				 struct snd_pcm_substream *substream);
 static int mtk_afe_I2S0dl1_component_probe(struct snd_soc_component *component);
 
-static int mI2S0dl1_hdoutput_control;
+/* stream parameters the I2S1 output was set up for, if mPrepareDone */
 static bool mPrepareDone;
+static unsigned int prepared_rate;
+static snd_pcm_format_t prepared_format;
 
 static const void *irq_user_id;
 static unsigned int irq1_cnt;
 
 static struct device *mDev;
-
-const char *const I2S0dl1_HD_output[] = {"Off", "On"};
-
-static const struct soc_enum Audio_I2S0dl1_Enum[] = {
-	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(I2S0dl1_HD_output), I2S0dl1_HD_output),
-};
-
-static int Audio_I2S0dl1_hdoutput_Get(struct snd_kcontrol *kcontrol,
-				      struct snd_ctl_elem_value *ucontrol)
-{
-	pr_debug("Audio_AmpR_Get = %d\n", mI2S0dl1_hdoutput_control);
-	ucontrol->value.integer.value[0] = mI2S0dl1_hdoutput_control;
-	return 0;
-}
-
-static int Audio_I2S0dl1_hdoutput_Set(struct snd_kcontrol *kcontrol,
-				      struct snd_ctl_elem_value *ucontrol)
-{
-	if (ucontrol->value.enumerated.item[0] >
-	    ARRAY_SIZE(I2S0dl1_HD_output)) {
-		pr_warn("%s(), return -EINVAL\n", __func__);
-		return -EINVAL;
-	}
-
-	mI2S0dl1_hdoutput_control = ucontrol->value.integer.value[0];
-
-	if (GetMemoryPathEnable(Soc_Aud_Digital_Block_MEM_HDMI) == true) {
-		pr_info("return HDMI enabled\n");
-		return 0;
-	}
-
-	return 0;
-}
 
 static int Audio_Irqcnt1_Get(struct snd_kcontrol *kcontrol,
 			     struct snd_ctl_elem_value *ucontrol)
@@ -139,8 +108,6 @@ static int Audio_Irqcnt1_Set(struct snd_kcontrol *kcontrol,
 }
 
 static const struct snd_kcontrol_new Audio_snd_I2S0dl1_controls[] = {
-	SOC_ENUM_EXT("Audio_I2S0dl1_hd_Switch", Audio_I2S0dl1_Enum[0],
-		     Audio_I2S0dl1_hdoutput_Get, Audio_I2S0dl1_hdoutput_Set),
 	SOC_SINGLE_EXT("Audio IRQ1 CNT", SND_SOC_NOPM, 0, IRQ_MAX_RATE, 0,
 		       Audio_Irqcnt1_Get, Audio_Irqcnt1_Set),
 };
@@ -275,15 +242,9 @@ static int mtk_pcm_I2S0dl1_open(struct snd_soc_component *component,
 	return 0;
 }
 
-static int mtk_pcm_I2S0dl1_close(struct snd_soc_component *component,
-				 struct snd_pcm_substream *substream)
+/* Stops the I2S1 output and releases its clocks, undoing prepare. */
+static void mtk_pcm_I2S0dl1_shutdown(struct snd_pcm_substream *substream)
 {
-
-	if (is_irq_from_ext_module()) {
-		ext_sync_signal_lock();
-		ext_sync_signal_unlock();
-	}
-
 	if (mPrepareDone == true) {
 		SetIntfConnection(Soc_Aud_InterCon_DisConnect,
 				  Soc_Aud_AFE_IO_Block_MEM_DL1,
@@ -307,23 +268,22 @@ static int mtk_pcm_I2S0dl1_close(struct snd_soc_component *component,
 
 		RemoveMemifSubStream(Soc_Aud_Digital_Block_MEM_DL1, substream);
 
-		if (mI2S0dl1_hdoutput_control == true) {
-			pr_debug("%s(), mI2S0dl1_hdoutput_control = %d\n",
-				__func__, mI2S0dl1_hdoutput_control);
-			/* here to close APLL */
-			if (!mtk_soc_always_hd) {
-				DisableAPLLTunerbySampleRate(
-					substream->runtime->rate);
-				DisableALLbySampleRate(
-					substream->runtime->rate);
-			}
-
-			EnableI2SCLKDiv(Soc_Aud_I2S1_MCKDIV, false);
-			EnableI2SCLKDiv(Soc_Aud_I2S3_MCKDIV, false);
-		}
+		i2s1_out_clk_disable();
 		EnableAfe(false);
 		mPrepareDone = false;
 	}
+}
+
+static int mtk_pcm_I2S0dl1_close(struct snd_soc_component *component,
+				 struct snd_pcm_substream *substream)
+{
+
+	if (is_irq_from_ext_module()) {
+		ext_sync_signal_lock();
+		ext_sync_signal_unlock();
+	}
+
+	mtk_pcm_I2S0dl1_shutdown(substream);
 
 	irq1_cnt = 0; /* reset irq1_cnt */
 
@@ -340,12 +300,22 @@ static int mtk_pcm_I2S0dl1_prepare(struct snd_soc_component *component,
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	unsigned int u32AudioI2S = 0;
 	bool mI2SWLen;
+	int ret;
 
 	pr_debug("%s: mPrepareDone = %d, format = %d, sample rate = %d\n",
 		__func__, mPrepareDone, runtime->format,
 		substream->runtime->rate);
 
+	/* new hw_params since the last prepare: set the output up again */
+	if (mPrepareDone && (runtime->rate != prepared_rate ||
+			     runtime->format != prepared_format))
+		mtk_pcm_I2S0dl1_shutdown(substream);
+
 	if (mPrepareDone == false) {
+		ret = i2s1_out_clk_enable(runtime->rate);
+		if (ret)
+			return ret;
+
 		SetMemifSubStream(Soc_Aud_Digital_Block_MEM_DL1, substream);
 
 		if (runtime->format == SNDRV_PCM_FORMAT_S32_LE) {
@@ -390,30 +360,8 @@ static int mtk_pcm_I2S0dl1_prepare(struct snd_soc_component *component,
 			<< 8;
 		u32AudioI2S |= Soc_Aud_I2S_FORMAT_I2S << 3; /* us3 I2s format */
 		u32AudioI2S |= mI2SWLen << 1;
-
-		if (mI2S0dl1_hdoutput_control == true) {
-			pr_debug("%s mI2S0dl1_hdoutput_control == %d\n",
-				__func__, mI2S0dl1_hdoutput_control);
-
-			/* here to open APLL */
-			if (!mtk_soc_always_hd) {
-				EnableALLbySampleRate(runtime->rate);
-				EnableAPLLTunerbySampleRate(runtime->rate);
-			}
-
-			SetCLkMclk(Soc_Aud_I2S1,
-				   runtime->rate); /* select I2S */
-			SetCLkMclk(Soc_Aud_I2S3, runtime->rate);
-
-			EnableI2SCLKDiv(Soc_Aud_I2S1_MCKDIV, true);
-			EnableI2SCLKDiv(Soc_Aud_I2S3_MCKDIV, true);
-
-			u32AudioI2S |= Soc_Aud_LOW_JITTER_CLOCK
-				       << 12; /* Low jitter mode */
-
-		} else {
-			u32AudioI2S &= ~(Soc_Aud_LOW_JITTER_CLOCK << 12);
-		}
+		/* clocked from the audio PLL, see i2s1_out_clk_enable() */
+		u32AudioI2S |= Soc_Aud_LOW_JITTER_CLOCK << 12;
 
 		if (GetMemoryPathEnable(Soc_Aud_Digital_Block_I2S_OUT_2) ==
 		    false) {
@@ -432,8 +380,8 @@ static int mtk_pcm_I2S0dl1_prepare(struct snd_soc_component *component,
 		    false) {
 			SetMemoryPathEnable(Soc_Aud_Digital_Block_I2S_OUT_DAC,
 					    true);
-			SetI2SDacOut(substream->runtime->rate,
-				     mI2S0dl1_hdoutput_control, mI2SWLen);
+			SetI2SDacOut(substream->runtime->rate, true,
+				     mI2SWLen);
 			SetI2SDacEnable(true);
 		} else {
 			SetMemoryPathEnable(Soc_Aud_Digital_Block_I2S_OUT_DAC,
@@ -441,6 +389,8 @@ static int mtk_pcm_I2S0dl1_prepare(struct snd_soc_component *component,
 		}
 
 		EnableAfe(true);
+		prepared_rate = runtime->rate;
+		prepared_format = runtime->format;
 		mPrepareDone = true;
 	}
 	return 0;

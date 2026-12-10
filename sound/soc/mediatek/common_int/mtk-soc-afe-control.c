@@ -1382,6 +1382,70 @@ bool Set2ndI2SEnable(bool bEnable)
 }
 EXPORT_SYMBOL(Set2ndI2SEnable);
 
+/*
+ * Clocks of the I2S1 and I2S3 outputs, for the playback front ends that
+ * feed external DACs through them. The outputs always run from the audio
+ * PLL's low-jitter clock (AFE_I2S_CON1/3 bit 12 set): the 26 MHz clock is
+ * not a multiple of 64 * fs for either rate family, so only the PLL,
+ * tuned to the family of the rate, clocks them exactly.
+ *
+ * i2s1_out_clk_enable() tunes and enables the PLL for @rate and programs
+ * the MCK dividers; the caller then sets the outputs up with the low-jitter
+ * clock selected and enables them. The outputs are shared, so a second
+ * user must ask for the rate they already run at.
+ */
+static DEFINE_MUTEX(i2s1_out_clk_mutex);
+static unsigned int i2s1_out_clk_users;
+static unsigned int i2s1_out_clk_rate;
+
+int i2s1_out_clk_enable(unsigned int rate)
+{
+	int ret = 0;
+
+	mutex_lock(&i2s1_out_clk_mutex);
+	if (i2s1_out_clk_users && rate != i2s1_out_clk_rate) {
+		pr_err("%s(), %u Hz: the I2S1 output runs at %u Hz\n",
+		       __func__, rate, i2s1_out_clk_rate);
+		ret = -EBUSY;
+		goto out;
+	}
+
+	ret = EnableALLbySampleRate(rate);
+	if (ret)
+		goto out;
+	EnableAPLLTunerbySampleRate(rate);
+
+	if (!i2s1_out_clk_users++) {
+		i2s1_out_clk_rate = rate;
+		SetCLkMclk(Soc_Aud_I2S1, rate);
+		SetCLkMclk(Soc_Aud_I2S3, rate);
+		EnableI2SCLKDiv(Soc_Aud_I2S1_MCKDIV, true);
+		EnableI2SCLKDiv(Soc_Aud_I2S3_MCKDIV, true);
+	}
+out:
+	mutex_unlock(&i2s1_out_clk_mutex);
+	return ret;
+}
+EXPORT_SYMBOL(i2s1_out_clk_enable);
+
+/* Undoes i2s1_out_clk_enable(), once the outputs are disabled. */
+void i2s1_out_clk_disable(void)
+{
+	mutex_lock(&i2s1_out_clk_mutex);
+	if (WARN_ON(!i2s1_out_clk_users))
+		goto out;
+
+	if (!--i2s1_out_clk_users) {
+		EnableI2SCLKDiv(Soc_Aud_I2S1_MCKDIV, false);
+		EnableI2SCLKDiv(Soc_Aud_I2S3_MCKDIV, false);
+	}
+	DisableAPLLTunerbySampleRate(i2s1_out_clk_rate);
+	DisableALLbySampleRate(i2s1_out_clk_rate);
+out:
+	mutex_unlock(&i2s1_out_clk_mutex);
+}
+EXPORT_SYMBOL(i2s1_out_clk_disable);
+
 bool SetI2SDacOut(unsigned int SampleRate, bool lowjitter, bool I2SWLen)
 {
 	unsigned int Audio_I2S_Dac = 0;

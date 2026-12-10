@@ -145,10 +145,11 @@ static const unsigned int soc_high_supported_sample_rates[14] = {
 
 /*
  * Rates of the external I2S1 output (AFE_I2S_CON3): the rate codes that the
- * audio PLLs clock exactly, APLL1 (180.6336 MHz) for the 11.025 kHz family
- * and APLL2 (196.608 MHz) for the 8 kHz family, divided by 128 * fs for
- * MCLK. The 260 kHz code is a 26 MHz rate no APLL divides into, and the
- * I2S rate field has no 352.8 kHz or 384 kHz code.
+ * audio PLL clocks exactly. The MT6765 has a single audio PLL, which is
+ * retuned between 180.6336 MHz for the 11.025 kHz family and 196.608 MHz
+ * for the 8 kHz family, and divided by 128 * fs for MCLK. The 260 kHz code
+ * is a 26 MHz rate the PLL does not divide into, and the I2S rate field has
+ * no 352.8 kHz or 384 kHz code.
  */
 #define SOC_I2S1_RATE_MAX 192000
 static const unsigned int soc_i2s1_supported_sample_rates[13] = {

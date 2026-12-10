@@ -108,6 +108,8 @@ bool set_adc_enable(bool enable);
 bool set_adc2_enable(bool enable);
 bool Set2ndI2SAdcEnable(bool bEnable);
 bool SetI2SDacOut(unsigned int SampleRate, bool Lowgitter, bool I2SWLen);
+int i2s1_out_clk_enable(unsigned int rate);
+void i2s1_out_clk_disable(void);
 bool Set2ndI2SEnable(bool bEnable);
 bool set_i2s_dac_out_source(unsigned int aud_block);
 

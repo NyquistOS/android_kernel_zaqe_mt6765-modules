@@ -47,7 +47,6 @@
 #include <linux/ftrace.h>
 #include <linux/sched/clock.h>
 
-static int fast_dl_hdoutput;
 static struct afe_mem_control_t *pMemControl;
 static struct snd_dma_buffer *Dl2_Playback_dma_buf;
 
@@ -61,39 +60,6 @@ static unsigned long NowTime;
 static const int ISRCopyMaxSize = 256 * 2 * 4; /* 256 frames, stereo, 32bit */
 static struct afe_dl_isr_copy_t ISRCopyBuffer = {0};
 #endif
-
-const char * const fast_dl_hd_output[] = {"Off", "On"};
-
-static const struct soc_enum fast_dl_enum[] = {
-	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(fast_dl_hd_output), fast_dl_hd_output),
-};
-
-static int fast_dl_hdoutput_get(struct snd_kcontrol *kcontrol,
-				struct snd_ctl_elem_value *ucontrol)
-{
-	pr_debug("%s() = %d\n", __func__, fast_dl_hdoutput);
-	ucontrol->value.integer.value[0] = fast_dl_hdoutput;
-	return 0;
-}
-
-static int fast_dl_hdoutput_set(struct snd_kcontrol *kcontrol,
-				struct snd_ctl_elem_value *ucontrol)
-{
-	if (ucontrol->value.enumerated.item[0] >
-	    ARRAY_SIZE(fast_dl_hd_output)) {
-		pr_warn("%s(), return -EINVAL\n", __func__);
-		return -EINVAL;
-	}
-
-	fast_dl_hdoutput = ucontrol->value.integer.value[0];
-
-	if (GetMemoryPathEnable(Soc_Aud_Digital_Block_MEM_HDMI) == true) {
-		pr_debug("return HDMI enabled\n");
-		return 0;
-	}
-
-	return 0;
-}
 
 static int dataTransfer(void *dest, const void *src, uint32_t size);
 
@@ -121,7 +87,10 @@ static int mtk_soc_pcm_dl2_close(struct snd_soc_component *component,
 				 struct snd_pcm_substream *substream);
 static int mtk_asoc_dl2_component_probe(struct snd_soc_component *component);
 
+/* stream parameters the I2S1 output was set up for, if mPrepareDone */
 static bool mPrepareDone;
+static unsigned int prepared_rate;
+static snd_pcm_format_t prepared_format;
 
 #define USE_RATE (SNDRV_PCM_RATE_CONTINUOUS | SNDRV_PCM_RATE_8000_48000)
 #define USE_RATE_MIN 8000
@@ -130,11 +99,6 @@ static bool mPrepareDone;
 #define USE_CHANNELS_MAX 2
 #define USE_PERIODS_MIN 512
 #define USE_PERIODS_MAX 8192
-
-static const struct snd_kcontrol_new fast_dl_controls[] = {
-	SOC_ENUM_EXT("fast_dl_hd_Switch", fast_dl_enum[0],
-		    fast_dl_hdoutput_get, fast_dl_hdoutput_set),
-};
 
 static struct snd_pcm_hardware mtk_pcm_dl2_hardware = {
 	.info = (SNDRV_PCM_INFO_MMAP | SNDRV_PCM_INFO_NO_PERIOD_WAKEUP |
@@ -342,12 +306,9 @@ static int mtk_pcm_dl2_open(struct snd_soc_component *component,
 	return 0;
 }
 
-static int mtk_soc_pcm_dl2_close(struct snd_soc_component *component,
-				 struct snd_pcm_substream *substream)
+/* Stops the I2S1 output and releases its clocks, undoing prepare. */
+static void mtk_soc_pcm_dl2_shutdown(struct snd_pcm_substream *substream)
 {
-	pr_debug("%s, mPrepareDone = %d, fast_dl_hdoutput = %d\n",
-		 __func__, mPrepareDone, fast_dl_hdoutput);
-
 	if (mPrepareDone == true) {
 		/* stop DAC output */
 		set_memif_pbuf_size(Soc_Aud_Digital_Block_MEM_DL2,
@@ -362,19 +323,18 @@ static int mtk_soc_pcm_dl2_close(struct snd_soc_component *component,
 
 		RemoveMemifSubStream(Soc_Aud_Digital_Block_MEM_DL2, substream);
 
-		if (fast_dl_hdoutput == true) {
-			/* here to close APLL */
-			if (!mtk_soc_always_hd) {
-				DisableAPLLTunerbySampleRate(
-						substream->runtime->rate);
-				DisableALLbySampleRate(
-						substream->runtime->rate);
-			}
-		}
-
+		i2s1_out_clk_disable();
 		EnableAfe(false);
 		mPrepareDone = false;
 	}
+}
+
+static int mtk_soc_pcm_dl2_close(struct snd_soc_component *component,
+				 struct snd_pcm_substream *substream)
+{
+	pr_debug("%s, mPrepareDone = %d\n", __func__, mPrepareDone);
+
+	mtk_soc_pcm_dl2_shutdown(substream);
 
 	AudDrv_Emi_Clk_Off();
 	AudDrv_Clk_Off();
@@ -393,13 +353,23 @@ static int mtk_pcm_dl2_prepare(struct snd_soc_component *component,
 	bool mI2SWLen = Soc_Aud_I2S_WLEN_WLEN_16BITS;
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	unsigned int u32AudioI2S = 0;
+	int ret;
 
+	/* new hw_params since the last prepare: set the output up again */
+	if (mPrepareDone && (runtime->rate != prepared_rate ||
+			     runtime->format != prepared_format))
+		mtk_soc_pcm_dl2_shutdown(substream);
 
 	if (mPrepareDone == false) {
 		pr_info(
-			"%s format = %d SNDRV_PCM_FORMAT_S32_LE = %d SNDRV_PCM_FORMAT_U32_LE = %d, fast_dl_hdoutput = %d\n",
+			"%s format = %d SNDRV_PCM_FORMAT_S32_LE = %d SNDRV_PCM_FORMAT_U32_LE = %d\n",
 			__func__, runtime->format, SNDRV_PCM_FORMAT_S32_LE,
-			SNDRV_PCM_FORMAT_U32_LE, fast_dl_hdoutput);
+			SNDRV_PCM_FORMAT_U32_LE);
+
+		ret = i2s1_out_clk_enable(runtime->rate);
+		if (ret)
+			return ret;
+
 		SetMemifSubStream(Soc_Aud_Digital_Block_MEM_DL2, substream);
 		set_memif_pbuf_size(Soc_Aud_Digital_Block_MEM_DL2,
 				    MEMIF_PBUF_SIZE_32_BYTES);
@@ -442,18 +412,8 @@ static int mtk_pcm_dl2_prepare(struct snd_soc_component *component,
 			<< 8;
 		u32AudioI2S |= Soc_Aud_I2S_FORMAT_I2S << 3; /* use I2s format */
 		u32AudioI2S |= mI2SWLen << 1;
-
-		if (fast_dl_hdoutput == true) {
-			/* here to open APLL */
-			if (!mtk_soc_always_hd) {
-				EnableALLbySampleRate(runtime->rate);
-				EnableAPLLTunerbySampleRate(runtime->rate);
-			}
-			/* Low jitter mode */
-			u32AudioI2S |= Soc_Aud_LOW_JITTER_CLOCK << 12;
-		} else {
-			u32AudioI2S &= ~(Soc_Aud_LOW_JITTER_CLOCK << 12);
-		}
+		/* clocked from the audio PLL, see i2s1_out_clk_enable() */
+		u32AudioI2S |= Soc_Aud_LOW_JITTER_CLOCK << 12;
 
 		if (GetMemoryPathEnable(Soc_Aud_Digital_Block_I2S_OUT_2) ==
 		    false) {
@@ -471,8 +431,7 @@ static int mtk_pcm_dl2_prepare(struct snd_soc_component *component,
 		    false) {
 			SetMemoryPathEnable(Soc_Aud_Digital_Block_I2S_OUT_DAC,
 					    true);
-			SetI2SDacOut(substream->runtime->rate, fast_dl_hdoutput,
-				     mI2SWLen);
+			SetI2SDacOut(substream->runtime->rate, true, mI2SWLen);
 			SetI2SDacEnable(true);
 		} else {
 			SetMemoryPathEnable(Soc_Aud_Digital_Block_I2S_OUT_DAC,
@@ -480,6 +439,8 @@ static int mtk_pcm_dl2_prepare(struct snd_soc_component *component,
 		}
 
 		EnableAfe(true);
+		prepared_rate = runtime->rate;
+		prepared_format = runtime->format;
 		mPrepareDone = true;
 	}
 	return 0;
@@ -988,11 +949,6 @@ static int mtk_soc_dl2_probe(struct platform_device *pdev)
 
 static int mtk_asoc_dl2_component_probe(struct snd_soc_component *component)
 {
-#if defined(DL2_DEBUG_LOG)
-#endif
-	snd_soc_add_component_controls(component, fast_dl_controls,
-				      ARRAY_SIZE(fast_dl_controls));
-
 	/* allocate dram */
 	AudDrv_Allocate_mem_Buffer(component->dev,
 				   Soc_Aud_Digital_Block_MEM_DL2,

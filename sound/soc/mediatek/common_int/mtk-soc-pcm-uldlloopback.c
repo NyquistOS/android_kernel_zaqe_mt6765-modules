@@ -55,6 +55,8 @@
 
 static int m_input_use_single_ch;
 static int m_input_use_lch;
+/* rate the I2S1 output clocks are held for, 0 if they are not */
+static unsigned int lpbk_i2s1_clk_rate;
 
 static const char *const LR_channel_switch[] = {"Off", "Left", "Right"};
 static const char *const switch_texts[] = {"Off", "On"};
@@ -289,6 +291,11 @@ static int mtk_uldlloopbackpcm_close(struct snd_soc_component *component,
 	Afe_Set_Reg(AFE_I2S_CON1, 0x0, 0x1);
 	Afe_Set_Reg(AFE_I2S_CON2, 0x0, 0x1);
 
+	if (lpbk_i2s1_clk_rate) {
+		i2s1_out_clk_disable();
+		lpbk_i2s1_clk_rate = 0;
+	}
+
 	EnableAfe(false);
 
 	AudDrv_Clk_Off();
@@ -340,6 +347,7 @@ static int mtk_uldlloopback_pcm_prepare(struct snd_soc_component *component,
 	/* unsigned int Audio_I2S_Dac = 0; */
 	unsigned int u32AudioI2S = 0;
 	bool mI2SWLen;
+	int ret;
 
 	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE) {
 		pr_debug("%s  SNDRV_PCM_STREAM_CAPTURE return\n", __func__);
@@ -347,6 +355,19 @@ static int mtk_uldlloopback_pcm_prepare(struct snd_soc_component *component,
 	}
 
 	pr_debug("%s rate = %d\n", __func__, runtime->rate);
+
+	if (lpbk_i2s1_clk_rate != runtime->rate) {
+		if (lpbk_i2s1_clk_rate) {
+			/* stop the output before its clock goes */
+			Afe_Set_Reg(AFE_I2S_CON3, 0x0, 0x1);
+			i2s1_out_clk_disable();
+			lpbk_i2s1_clk_rate = 0;
+		}
+		ret = i2s1_out_clk_enable(runtime->rate);
+		if (ret)
+			return ret;
+		lpbk_i2s1_clk_rate = runtime->rate;
+	}
 
 	Afe_Set_Reg(AFE_TOP_CON0, 0x00000000, 0xffffffff);
 	if (runtime->format == SNDRV_PCM_FORMAT_S32_LE ||
@@ -398,7 +419,8 @@ static int mtk_uldlloopback_pcm_prepare(struct snd_soc_component *component,
 
 	Afe_Set_Reg(AFE_ADDA_TOP_CON0, 0, 0x1); /* Using Internal ADC */
 
-	u32AudioI2S |= Soc_Aud_LOW_JITTER_CLOCK << 12; /* Low jitter mode */
+	/* clocked from the audio PLL, see i2s1_out_clk_enable() */
+	u32AudioI2S |= Soc_Aud_LOW_JITTER_CLOCK << 12;
 	u32AudioI2S |= SampleRateTransform(runtime->rate,
 					   Soc_Aud_Digital_Block_I2S_OUT_2)
 		       << 8;
@@ -410,7 +432,7 @@ static int mtk_uldlloopback_pcm_prepare(struct snd_soc_component *component,
 	/* start I2S DAC out */
 	if (GetMemoryPathEnable(Soc_Aud_Digital_Block_I2S_OUT_DAC) == false) {
 		SetMemoryPathEnable(Soc_Aud_Digital_Block_I2S_OUT_DAC, true);
-		SetI2SDacOut(substream->runtime->rate, false, mI2SWLen);
+		SetI2SDacOut(substream->runtime->rate, true, mI2SWLen);
 		SetI2SDacEnable(true);
 	} else
 		SetMemoryPathEnable(Soc_Aud_Digital_Block_I2S_OUT_DAC, true);

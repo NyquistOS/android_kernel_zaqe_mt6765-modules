@@ -70,48 +70,16 @@ static bool vcore_dvfs_enable;
 /*
  *    function implementation
  */
-static int deep_buffer_dl_hdoutput;
+/* stream parameters the I2S1 output was set up for, if mPrepareDone */
 static bool mPrepareDone;
+static unsigned int prepared_rate;
+static snd_pcm_format_t prepared_format;
 static const void *irq_user_id;
 static unsigned int irq_cnt;
 static struct device *mDev;
 
 static int deep_buffer_mem_blk;
 static int deep_buffer_mem_blk_io;
-
-const char *const deep_buffer_dl_HD_output[] = {"Off", "On"};
-
-static const struct soc_enum deep_buffer_dl_Enum[] = {
-	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(deep_buffer_dl_HD_output),
-			    deep_buffer_dl_HD_output),
-};
-
-static int deep_buffer_dl_hdoutput_get(struct snd_kcontrol *kcontrol,
-				       struct snd_ctl_elem_value *ucontrol)
-{
-	pr_debug("%s() = %d\n", __func__, deep_buffer_dl_hdoutput);
-	ucontrol->value.integer.value[0] = deep_buffer_dl_hdoutput;
-	return 0;
-}
-
-static int deep_buffer_dl_hdoutput_set(struct snd_kcontrol *kcontrol,
-				       struct snd_ctl_elem_value *ucontrol)
-{
-	if (ucontrol->value.enumerated.item[0] >
-	    ARRAY_SIZE(deep_buffer_dl_HD_output)) {
-		pr_warn("%s(), return -EINVAL\n", __func__);
-		return -EINVAL;
-	}
-
-	deep_buffer_dl_hdoutput = ucontrol->value.integer.value[0];
-
-	if (GetMemoryPathEnable(Soc_Aud_Digital_Block_MEM_HDMI) == true) {
-		pr_debug("return HDMI enabled\n");
-		return 0;
-	}
-
-	return 0;
-}
 
 static int Audio_Irqcnt_Get(struct snd_kcontrol *kcontrol,
 			    struct snd_ctl_elem_value *ucontrol)
@@ -154,8 +122,6 @@ static int Audio_Irqcnt_Set(struct snd_kcontrol *kcontrol,
 }
 
 static const struct snd_kcontrol_new deep_buffer_dl_controls[] = {
-	SOC_ENUM_EXT("deep_buffer_dl_hd_Switch", deep_buffer_dl_Enum[0],
-		     deep_buffer_dl_hdoutput_get, deep_buffer_dl_hdoutput_set),
 	SOC_SINGLE_EXT("deep_buffer_irq_cnt", SND_SOC_NOPM, 0, IRQ_MAX_RATE, 0,
 		       Audio_Irqcnt_Get, Audio_Irqcnt_Set),
 };
@@ -270,15 +236,9 @@ static struct snd_pcm_hw_constraint_list constraints_sample_rates = {
 	.mask = 0,
 };
 
-static int mtk_deep_buffer_dl_close(struct snd_soc_component *component,
-				    struct snd_pcm_substream *substream)
+/* Stops the I2S1 output and releases its clocks, undoing prepare. */
+static void mtk_deep_buffer_dl_shutdown(struct snd_pcm_substream *substream)
 {
-
-	if (is_irq_from_ext_module()) {
-		ext_sync_signal_lock();
-		ext_sync_signal_unlock();
-	}
-
 	if (mPrepareDone == true) {
 		SetIntfConnection(Soc_Aud_InterCon_DisConnect,
 				  deep_buffer_mem_blk_io,
@@ -302,23 +262,22 @@ static int mtk_deep_buffer_dl_close(struct snd_soc_component *component,
 
 		RemoveMemifSubStream(deep_buffer_mem_blk, substream);
 
-		if (deep_buffer_dl_hdoutput == true) {
-			pr_debug("%s deep_buffer_dl_hdoutput == %d\n", __func__,
-				 deep_buffer_dl_hdoutput);
-
-			/* here to close APLL */
-			if (!mtk_soc_always_hd) {
-				DisableAPLLTunerbySampleRate(
-					substream->runtime->rate);
-				DisableALLbySampleRate(
-					substream->runtime->rate);
-			}
-
-			EnableI2SCLKDiv(Soc_Aud_I2S1_MCKDIV, false);
-		}
+		i2s1_out_clk_disable();
 		EnableAfe(false);
 		mPrepareDone = false;
 	}
+}
+
+static int mtk_deep_buffer_dl_close(struct snd_soc_component *component,
+				    struct snd_pcm_substream *substream)
+{
+
+	if (is_irq_from_ext_module()) {
+		ext_sync_signal_lock();
+		ext_sync_signal_unlock();
+	}
+
+	mtk_deep_buffer_dl_shutdown(substream);
 
 	irq_cnt = 0; /* reset irq_cnt */
 
@@ -372,6 +331,7 @@ static int mtk_deep_buffer_dl_prepare(struct snd_soc_component *component,
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	bool mI2SWLen;
 	unsigned int u32AudioI2S = 0;
+	int ret;
 
 	pr_debug(
 		"%s: mPrepareDone = %d, format = %d, SNDRV_PCM_FORMAT_S32_LE = %d, SNDRV_PCM_FORMAT_U32_LE = %d, sample rate = %d\n",
@@ -379,16 +339,17 @@ static int mtk_deep_buffer_dl_prepare(struct snd_soc_component *component,
 		SNDRV_PCM_FORMAT_S32_LE, SNDRV_PCM_FORMAT_U32_LE,
 		substream->runtime->rate);
 
-	if (mPrepareDone == false) {
-		SetMemifSubStream(deep_buffer_mem_blk, substream);
+	/* new hw_params since the last prepare: set the output up again */
+	if (mPrepareDone && (runtime->rate != prepared_rate ||
+			     runtime->format != prepared_format))
+		mtk_deep_buffer_dl_shutdown(substream);
 
-		/* Hi-res (>48kHz) needs the AFE APLL / low-jitter ("HD") clock or
-		 * the async ES9018K2M DAC gets no lockable bit clock and stays
-		 * silent (see mtk-soc-pcm-dl1-i2s0Dl1.c prepare for the full
-		 * rationale). Force HD on for >48k so a hi-res stream landing on
-		 * the deep-buffer path is never silent. */
-		if (runtime->rate > 48000)
-			deep_buffer_dl_hdoutput = 1;
+	if (mPrepareDone == false) {
+		ret = i2s1_out_clk_enable(runtime->rate);
+		if (ret)
+			return ret;
+
+		SetMemifSubStream(deep_buffer_mem_blk, substream);
 
 		if (runtime->format == SNDRV_PCM_FORMAT_S32_LE) {
 			/* S32_LE carries its 24 significant bits in the top of
@@ -431,25 +392,8 @@ static int mtk_deep_buffer_dl_prepare(struct snd_soc_component *component,
 				Soc_Aud_Digital_Block_I2S_OUT_2) << 8;
 		u32AudioI2S |= Soc_Aud_I2S_FORMAT_I2S << 3;
 		u32AudioI2S |= mI2SWLen << 1;
-
-		/* I2S out Setting */
-		if (deep_buffer_dl_hdoutput == true) {
-			pr_debug("%s deep_buffer_dl_hdoutput == %d\n", __func__,
-				 deep_buffer_dl_hdoutput);
-			/* here to open APLL */
-			if (!mtk_soc_always_hd) {
-				EnableALLbySampleRate(runtime->rate);
-				EnableAPLLTunerbySampleRate(runtime->rate);
-			}
-
-			SetCLkMclk(Soc_Aud_I2S1,
-				   runtime->rate); /* select I2S */
-			EnableI2SCLKDiv(Soc_Aud_I2S1_MCKDIV, true);
-
-			u32AudioI2S |= Soc_Aud_LOW_JITTER_CLOCK << 12;
-		} else {
-			u32AudioI2S &= ~(Soc_Aud_LOW_JITTER_CLOCK << 12);
-		}
+		/* clocked from the audio PLL, see i2s1_out_clk_enable() */
+		u32AudioI2S |= Soc_Aud_LOW_JITTER_CLOCK << 12;
 
 		if (!GetMemoryPathEnable(Soc_Aud_Digital_Block_I2S_OUT_2))
 			Afe_Set_Reg(AFE_I2S_CON3, u32AudioI2S | 1, AFE_MASK_ALL);
@@ -460,8 +404,8 @@ static int mtk_deep_buffer_dl_prepare(struct snd_soc_component *component,
 		    false) {
 			SetMemoryPathEnable(Soc_Aud_Digital_Block_I2S_OUT_DAC,
 					    true);
-			SetI2SDacOut(substream->runtime->rate,
-				     deep_buffer_dl_hdoutput, mI2SWLen);
+			SetI2SDacOut(substream->runtime->rate, true,
+				     mI2SWLen);
 			SetI2SDacEnable(true);
 		} else {
 			SetMemoryPathEnable(Soc_Aud_Digital_Block_I2S_OUT_DAC,
@@ -469,6 +413,8 @@ static int mtk_deep_buffer_dl_prepare(struct snd_soc_component *component,
 		}
 
 		EnableAfe(true);
+		prepared_rate = runtime->rate;
+		prepared_format = runtime->format;
 		mPrepareDone = true;
 
 		CLEAR_BUFFER_SIZE = substream->runtime->rate * CLEAR_BUFFER_US *
