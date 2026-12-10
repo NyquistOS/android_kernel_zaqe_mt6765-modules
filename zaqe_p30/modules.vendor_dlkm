@@ -77,7 +77,6 @@ mtk-soc-machine.ko
 mtk_battery_oc_throttling.ko
 mtk_low_battery_throttling.ko
 mtk_dynamic_loading_throttling.ko
-mtk_md_power_throttling.ko
 mtk_cpu_power_throttling.ko
 mtk_peak_power_budget.ko
 pmic_lvsys_notify.ko
@@ -112,16 +111,6 @@ mtk_ioctl_touch_boost.ko
 mtk_ioctl_powerhal.ko
 mtk_fpsgo.ko
 rps_perf.ko
-ccmni.ko
-ccci_auxadc.ko
-ccci_ccif.ko
-ccci_md_all.ko
-ccci_util_lib.ko
-ccci_cldma.ko
-c2k_usb.ko
-c2k_usb_f_via_atc.ko
-c2k_usb_f_via_ets.ko
-c2k_usb_f_via_modem.ko
 bt_drv_connac1x.ko
 cfg80211.ko
 mac80211.ko

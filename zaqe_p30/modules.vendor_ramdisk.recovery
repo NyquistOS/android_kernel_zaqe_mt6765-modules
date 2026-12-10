@@ -1,6 +1,5 @@
 bootprof.ko
 mrdump.ko
-memory-amms.ko
 aee_aed.ko
 monitor_hang.ko
 aee_hangdet.ko
