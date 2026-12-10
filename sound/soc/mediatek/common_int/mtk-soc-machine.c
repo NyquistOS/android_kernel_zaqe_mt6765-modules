@@ -831,11 +831,10 @@ static void mt_soc_card_setup_jack(struct snd_soc_card *card,
 }
 
 /*
- * Register the "Headset Jack" from the card late_probe: the dai_link .init
- * it used to hang off belongs to the internal MT6357 analog codec, which
- * does not bind on boards with an external DAC, so the jack was never
- * created there. late_probe always runs with a fully bound, registered
- * card; mt6357_accdet_init() is idempotent and accepts a NULL component.
+ * Hand the "Headset Jack" to the board's output path from the card
+ * late_probe, once every link is up. The MultiMedia1 link init registers
+ * the jack with the MT6357 codec; mt6357_accdet_init() is idempotent and
+ * registers it here, without a codec, if that has not happened.
  */
 static int mt_soc_card_late_probe(struct snd_soc_card *card)
 {

@@ -2278,10 +2278,9 @@ int mt6357_accdet_init(struct snd_soc_component *component,
 	}
 
 	/*
-	 * Idempotent. This is now called from the card late_probe (BF88/P30 --
-	 * the internal-codec dai_link .init it used to hang off does not bind with
-	 * the external ES9018 DAC), and may still also be reached via that .init on
-	 * other boards. Register the jack exactly once.
+	 * Idempotent: called from the init of the link with the MT6357 codec,
+	 * with the codec component, and again from the card late_probe, with
+	 * none. Register the jack exactly once.
 	 */
 	if (accdet->jack.jack)
 		return 0;
@@ -2306,11 +2305,8 @@ int mt6357_accdet_init(struct snd_soc_component *component,
 	snd_jack_set_key(accdet->jack.jack, SND_JACK_BTN_3, KEY_VOICECOMMAND);
 
 	/*
-	 * The analog codec component is unbound on the external-DAC board, so
-	 * component is NULL here -- snd_soc_component_set_jack() would NULL-deref
-	 * (it does not guard component->driver). Only wire it when present; accdet
-	 * reports plug state via accdet->jack (snd_soc_jack_report) regardless, so
-	 * detection does not depend on this.
+	 * Hand the jack to the codec, whose automatic mic selection follows
+	 * it. snd_soc_component_set_jack() does not take a NULL component.
 	 */
 	if (component)
 		snd_soc_component_set_jack(component, &accdet->jack, NULL);
