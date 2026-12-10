@@ -2200,6 +2200,20 @@ int mt6357_accdet_init(struct snd_soc_component *component,
 }
 EXPORT_SYMBOL_GPL(mt6357_accdet_init);
 
+/**
+ * mt6357_accdet_get_jack - the jack accdet reports to
+ *
+ * Return: the "Headset Jack" once mt6357_accdet_init() has created it,
+ * NULL before.
+ */
+struct snd_soc_jack *mt6357_accdet_get_jack(void)
+{
+	if (!accdet || !accdet->jack.jack)
+		return NULL;
+
+	return &accdet->jack;
+}
+EXPORT_SYMBOL_GPL(mt6357_accdet_get_jack);
 
 static int accdet_probe(struct platform_device *pdev)
 {

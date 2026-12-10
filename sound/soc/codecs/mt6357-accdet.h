@@ -137,4 +137,5 @@ extern void mt_accdet_suspend(void);
 extern void mt_accdet_resume(void);
 extern void accdet_set_debounce(int state, unsigned int debounce);
 extern int mt6357_accdet_init(struct snd_soc_component *component, struct snd_soc_card *card);
+extern struct snd_soc_jack *mt6357_accdet_get_jack(void);
 #endif
