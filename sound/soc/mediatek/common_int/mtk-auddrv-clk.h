@@ -107,7 +107,7 @@ void AudDrv_ANC_Clk_Off(void);
 
 /* APLL , low jitter mode setting */
 unsigned int GetApllbySampleRate(unsigned int SampleRate);
-void EnableALLbySampleRate(unsigned int SampleRate);
+int EnableALLbySampleRate(unsigned int SampleRate);
 void DisableALLbySampleRate(unsigned int SampleRate);
 void EnableI2SDivPower(unsigned int Diveder_name, bool bEnable);
 void EnableApll1(bool bEnable);

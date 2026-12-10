@@ -1300,12 +1300,33 @@ void SetckSel(unsigned int I2snum, unsigned int SampleRate)
 		 ApllSource);
 }
 
-void EnableALLbySampleRate(unsigned int SampleRate)
+/*
+ * The MT6765 has a single audio PLL, apmixed_apll1. "APLL1" and "APLL2" in
+ * this driver (Soc_Aud_APLL1/2, EnableApll1/2, the 22M and 24M clocks, the
+ * two tuners) are its two tunings, not two PLLs: 180.6336 MHz
+ * (4096 x 44.1 kHz) for the 11.025 kHz family and 196.608 MHz
+ * (4096 x 48 kHz) for the 8 kHz family. Each family is exact only on its
+ * own tuning, so the two cannot run at the same time: a user of one family
+ * is refused while the other holds the PLL, rather than have the PLL
+ * retuned under it. EnableApll1/2() retune the PLL first, then switch the
+ * audio clock muxes and the AFE's low-jitter engines over to it; the
+ * callers program the I2S dividers and start the I2S engines after that.
+ */
+int EnableALLbySampleRate(unsigned int SampleRate)
 {
+	unsigned int apll = GetApllbySampleRate(SampleRate);
+
 	pr_debug("%s, APLL1Counter = %d, APLL2Counter = %d, SampleRate = %d\n",
 		 __func__, APLL1Counter, APLL2Counter, SampleRate);
 
-	switch (GetApllbySampleRate(SampleRate)) {
+	if ((apll == Soc_Aud_APLL1 && APLL2Counter > 0) ||
+	    (apll == Soc_Aud_APLL2 && APLL1Counter > 0)) {
+		pr_err("%s(), %u Hz: the audio PLL is in use for the other rate family\n",
+		       __func__, SampleRate);
+		return -EBUSY;
+	}
+
+	switch (apll) {
 	case Soc_Aud_APLL1:
 		APLL1Counter++;
 		if (APLL1Counter == 1) {
@@ -1322,8 +1343,10 @@ void EnableALLbySampleRate(unsigned int SampleRate)
 		break;
 	default:
 		pr_debug("%s, invalid SampleRate %d\n", __func__, SampleRate);
-		break;
+		return -EINVAL;
 	}
+
+	return 0;
 }
 EXPORT_SYMBOL(EnableALLbySampleRate);
 
