@@ -37,11 +37,17 @@
 
 	/*
 	 * MEMSensing MSA311 accelerometer, polled (no interrupt line) and
-	 * powered from an always-on rail.
+	 * powered from an always-on rail. It is turned 180 degrees about the
+	 * device's X axis, facing the back: its X axis is the device's X
+	 * axis, its Y and Z axes point the other way. The P30's original
+	 * firmware reported its data the same way (X, -Y, -Z).
 	 */
 	accelerometer@62 {
 		compatible = "memsensing,msa311";
 		reg = <0x62>;
+		mount-matrix = "1",  "0",  "0",
+			       "0", "-1",  "0",
+			       "0",  "0", "-1";
 	};
 };
 
