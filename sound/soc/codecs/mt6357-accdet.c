@@ -57,6 +57,24 @@
 
 #define ACCDET_MOISTURE_DETECTED	BIT(15)
 
+/*
+ * Plug detection comparator (HP_EINT, AUDENC_ANA_CON10): the detect pin is
+ * pulled up to AVDD28 and compared against a threshold. For plug detection
+ * the PMIC's register documentation gives the weak 2 MOhm pull-up with the
+ * 2.4 V threshold, and the ZAQE P30's original firmware uses the same; the
+ * 500 kOhm pull-up and 2.0 V threshold are what the moisture check switches
+ * to while it measures the pin. Whether the comparator also sees the ACCDET
+ * pin (RG_EINTCONFIGACCDET) is part of the mic mode.
+ */
+#define ACCDET_EINT_VTH_2V4		(0 << RG_EINTCOMPVTH_SFT)
+#define ACCDET_EINT_VTH_2V0		(1 << RG_EINTCOMPVTH_SFT)
+#define ACCDET_EINT_PULLUP_2M		(0 << RG_EINTHIRENB_SFT)
+#define ACCDET_EINT_PULLUP_500K		(1 << RG_EINTHIRENB_SFT)
+#define ACCDET_EINT_CMP_MASK		(RG_EINTCOMPVTH_MASK_SFT | \
+					 RG_EINTHIRENB_MASK_SFT)
+#define ACCDET_EINT_CMP_PLUG_DETECT	(ACCDET_EINT_VTH_2V4 | \
+					 ACCDET_EINT_PULLUP_2M)
+
 #define RET_LT_5K			(-1)
 #define RET_GT_5K			(0)
 
@@ -1892,11 +1910,9 @@ static void config_eint_init_by_mode(void)
 				ACCDET_EINT0_PWM_IDLE_SFT);
 		accdet_update_bit(ACCDET_EINT0_EN_ADDR,
 				ACCDET_EINT0_EN_SFT);
-		/* select VTH to 2v and 500k, use internal resitance,
-		 * 219C bit[10][11][12] = 1
-		 */
-		accdet_write(RG_AUDACCDETMICBIAS0PULLLOW_ADDR,
-			accdet_read(RG_AUDACCDETMICBIAS0PULLLOW_ADDR) | 0x1C00);
+		regmap_update_bits(accdet->regmap, RG_EINTCOMPVTH_ADDR,
+				   ACCDET_EINT_CMP_MASK,
+				   ACCDET_EINT_CMP_PLUG_DETECT);
 		pr_info("%s: register 0x%x=0x%x", __func__,
 			RG_AUDACCDETMICBIAS0PULLLOW_ADDR,
 			accdet_read(RG_AUDACCDETMICBIAS0PULLLOW_ADDR));
