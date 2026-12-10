@@ -16,10 +16,6 @@ mtk_rpmsg_mbox.ko
 mtk_tinysys_ipi.ko
 sspm_v1.ko
 scp.ko
-v4l2-flash-led-class.ko
-mtk-composite.ko
-flashlight.ko
-leds-mt6370-flash.ko
 mtk_qos_legacy.ko
 sensorHub.ko
 hwmon.ko
@@ -68,7 +64,6 @@ mt63xx-debug.ko
 mt6765_dcm.ko
 mtk_dcm.ko
 fhctl.ko
-archcounter_timesync.ko
 mtk_gpu_hal.ko
 mtk_gpufreq_wrapper_legacy.ko
 mtk_gpufreq_mt6765.ko
