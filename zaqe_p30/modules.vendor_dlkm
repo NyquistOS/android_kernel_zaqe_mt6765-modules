@@ -77,8 +77,6 @@ pvrsrvkm_mt6765.ko
 mtk-btcvsd.ko
 mtk-soc-sound.ko
 mtk-auddrv-gpio.ko
-snd-soc-rt5509.ko
-mtk-soc-speaker-amp.ko
 snd-mtk-soc-codec-6357.ko
 mtk-soc-sound-cycle-dependent.ko
 mtk-soc-pcm-capture.ko

@@ -3418,13 +3418,11 @@ def get_overlay_modules_list():
         mgk_64_device_modules.append("drivers/misc/mediatek/cameraisp/fdvt/camera_fdvt_isp40.ko")
 
         mgk_64_device_modules.append("sound/soc/mediatek/codec/mt6357/snd-mtk-soc-codec-6357.ko")
-        mgk_64_device_modules.append("sound/soc/codecs/snd-soc-rt5509.ko")
         mgk_64_device_modules.append("sound/soc/codecs/snd-soc-es9018k2m.ko")
         mgk_64_device_modules.append("sound/soc/codecs/snd-soc-wsp6580q.ko")
 
         mgk_64_platform_device_modules.update({"sound/soc/mediatek/common_int/mtk-soc-sound.ko":"mt6765"})
         mgk_64_platform_device_modules.update({"sound/soc/mediatek/common_int/mtk-auddrv-gpio.ko":"mt6765"})
-        mgk_64_platform_device_modules.update({"sound/soc/mediatek/common_int/mtk-soc-speaker-amp.ko":"mt6765"})
         mgk_64_platform_device_modules.update({"sound/soc/mediatek/common_int/mtk-soc-sound-cycle-dependent.ko":"mt6765"})
         mgk_64_platform_device_modules.update({"sound/soc/mediatek/common_int/mtk-soc-pcm-capture.ko":"mt6765"})
         mgk_64_platform_device_modules.update({"sound/soc/mediatek/common_int/mtk-soc-pcm-dl1.ko":"mt6765"})
@@ -3455,6 +3453,11 @@ def get_overlay_modules_list():
         mgk_64_common_userdebug_modules.remove("drivers/perf/arm_dsu_pmu.ko")
         mgk_64_common_user_modules.remove("drivers/perf/arm_dsu_pmu.ko")
         mgk_64_device_modules.append("drivers/mmc/host/mtk-mmc-swcqhci.ko")
+
+        # The P30 has no smart speaker amplifier.
+        mgk_64_device_modules.remove("sound/soc/codecs/richtek/snd-soc-rt5512.ko")
+        mgk_64_device_modules.remove("sound/soc/codecs/richtek/richtek_spm_cls.ko")
+        mgk_64_device_modules.remove("sound/soc/codecs/tfa98xx/snd-soc-tfa98xx.ko")
 
     if "mt6833_overlay.config" in DEFCONFIG_OVERLAYS:
         mgk_64_kleaf_modules.append("//vendor/mediatek/kernel_modules/connectivity/wlan/core/gen4m/build/connac1x/6833:wlan_drv_gen4m_6833")
