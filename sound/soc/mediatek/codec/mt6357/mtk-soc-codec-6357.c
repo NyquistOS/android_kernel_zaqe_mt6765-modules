@@ -4558,6 +4558,97 @@ static int mt6357_rc_reset(int ch)
 
 }
 
+/*
+ * Mic biases: MICBIAS0 feeds AIN0 and AIN2, MICBIAS1 feeds AIN1. A bias
+ * is on while an ADC takes one of its inputs. RG_AUDMICBIASxVREF codes 0
+ * to 6 set 1.7 to 2.1 V in 0.1 V steps, then 2.5 and 2.6 V; code 7 is a
+ * test setting and is not used. The two together may source 3 mA at most.
+ */
+enum {
+	MT6357_MICBIAS0,
+	MT6357_MICBIAS1,
+	MT6357_MICBIAS_NUM,
+};
+
+static const char *const micbias_vref_texts[] = {
+	"1.7V", "1.8V", "1.9V", "2.0V", "2.1V", "2.5V", "2.6V",
+};
+
+static const unsigned int micbias_vref_uv[] = {
+	1700000, 1800000, 1900000, 2000000, 2100000, 2500000, 2600000,
+};
+
+static unsigned int micbias_users[MT6357_MICBIAS_NUM];
+static unsigned int micbias_vref[MT6357_MICBIAS_NUM];
+
+/*
+ * MICBIAS1 also runs the jack detection, and accdet owns its voltage when
+ * it is there.
+ */
+static bool micbias1_accdet;
+
+static unsigned int mt6357_adc_input(int adc);
+
+static unsigned int mt6357_mic_bias_of(unsigned int in)
+{
+	return in == MT6357_AIN1 ? MT6357_MICBIAS1 : MT6357_MICBIAS0;
+}
+
+/*
+ * The DC-couple switches that bias an electret mic on AIN0 (AUDENC_ANA_CON8
+ * [10:8]) or AIN2 ([14:12]) from MICBIAS0: all three for a differential
+ * mic, the positive one for a single-ended mic.
+ */
+static void mt6357_mic_dcc_switches(unsigned int in, bool enable)
+{
+	unsigned int shift, sw = 0;
+
+	if (in == MT6357_AIN1)
+		return;
+
+	shift = in == MT6357_AIN0 ? 8 : 12;
+	if (enable && mic_in_mode[in] == AUDIO_ANALOGUL_MODE_DCCECMDIFF)
+		sw = 0x7;
+	else if (enable && mic_in_mode[in] == AUDIO_ANALOGUL_MODE_DCCECMSINGLE)
+		sw = 0x1;
+
+	Ana_Set_Reg(AUDENC_ANA_CON8, sw << shift, 0x7 << shift);
+}
+
+/* bias an input for an ADC that takes it */
+static void mt6357_mic_bias_get(unsigned int in)
+{
+	unsigned int bias = mt6357_mic_bias_of(in);
+
+	mt6357_mic_dcc_switches(in, true);
+	if (micbias_users[bias]++)
+		return;
+
+	/* bit 0 enables, [6:4] set the voltage, bit 1 bypasses to 2.8 V */
+	if (bias == MT6357_MICBIAS0)
+		Ana_Set_Reg(AUDENC_ANA_CON8, micbias_vref[bias] << 4 | 0x1,
+			    0x0073);
+	else if (micbias1_accdet)
+		Ana_Set_Reg(AUDENC_ANA_CON9, 0x1, 0x1);
+	else
+		Ana_Set_Reg(AUDENC_ANA_CON9, micbias_vref[bias] << 4 | 0x1,
+			    0x0073);
+}
+
+static void mt6357_mic_bias_put(unsigned int in)
+{
+	unsigned int bias = mt6357_mic_bias_of(in);
+
+	mt6357_mic_dcc_switches(in, false);
+	if (WARN_ON(!micbias_users[bias]) || --micbias_users[bias])
+		return;
+
+	if (bias == MT6357_MICBIAS0)
+		Ana_Set_Reg(AUDENC_ANA_CON8, 0x0, 0x1);
+	else
+		Ana_Set_Reg(AUDENC_ANA_CON9, 0x0, 0x1);
+}
+
 static bool TurnOnADcPowerACC(int ADCType, bool enable)
 {
 	pr_debug("%s ADCType = %d enable = %d\n", __func__, ADCType, enable);
@@ -4578,20 +4669,9 @@ static bool TurnOnADcPowerACC(int ADCType, bool enable)
 			Ana_Set_Reg(AUDDEC_ANA_CON12, 0x0100, 0x2500);
 			/* LCLDO_ENC remote sense */
 			Ana_Set_Reg(AUDDEC_ANA_CON12, 0x2500, 0x2500);
-			/* mic bias */
-			if (mCodec_data->mAudio_Ana_Mux
-				[AUDIO_MICSOURCE_MUX_IN_1] == 0) {
-				/* phone mic */
-				/* Enable MICBIAS0, MISBIAS0 = 1P9V */
-				Ana_Set_Reg(AUDENC_ANA_CON8, 0x0021, 0xffff);
-			} else if (mCodec_data->mAudio_Ana_Mux
-					[AUDIO_MICSOURCE_MUX_IN_1] == 1) {
-				/* headset mic */
-				/* Enable MICBIAS1, MISBIAS1 = 2P6V */
-				Ana_Set_Reg(AUDENC_ANA_CON9, 0x0001, 0x0001);
-			}
 			SetMicPGAGain();
 		}
+		mt6357_mic_bias_get(mt6357_adc_input(ADCType));
 		if (ADCType == AUDIO_ANALOG_DEVICE_IN_ADC1) {
 			/* main and headset mic */
 			if (mCodec_data->mAudio_Ana_Mux
@@ -4686,19 +4766,8 @@ static bool TurnOnADcPowerACC(int ADCType, bool enable)
 			 */
 			/* Disable audio R PGA */
 		}
+		mt6357_mic_bias_put(mt6357_adc_input(ADCType));
 		if (GetAdcStatus() == false) {
-			/* mic bias */
-			if (mCodec_data->mAudio_Ana_Mux
-				[AUDIO_MICSOURCE_MUX_IN_1] == 0) {
-				/* phone mic */
-				/* Disable MICBIAS0, MISBIAS0 = 1P7V */
-				Ana_Set_Reg(AUDENC_ANA_CON8, 0x0000, 0xffff);
-			} else if (mCodec_data->mAudio_Ana_Mux
-					[AUDIO_MICSOURCE_MUX_IN_1] == 1) {
-				/* headset mic */
-				/* Disable MICBIAS1 */
-				Ana_Set_Reg(AUDENC_ANA_CON9, 0x0000, 0x0001);
-			}
 			/* LCLDO_ENC remote sense off */
 			Ana_Set_Reg(AUDDEC_ANA_CON12, 0x0100, 0x2500);
 			/* disable LCLDO_ENC 1P8V */
@@ -4736,9 +4805,7 @@ static bool TurnOnADcPowerDmic(int ADCType, bool enable)
 			ClsqEnable(true);
 			/* set gpio miso mode */
 			set_capture_gpio(true);
-			/* mic bias */
-			/* Enable MICBIAS0, MISBIAS0 = 1P9V */
-			Ana_Set_Reg(AUDENC_ANA_CON8, 0x0021, 0xffff);
+			mt6357_mic_bias_get(MT6357_AIN0);
 			/* RG_BANDGAPGEN=1'b0 */
 			Ana_Set_Reg(AUDENC_ANA_CON9, 0x0, 0x1 << 12);
 			/* DMIC enable */
@@ -4779,13 +4846,9 @@ static bool TurnOnADcPowerDmic(int ADCType, bool enable)
 			Ana_Set_Reg(PMIC_AUDIO_TOP_CON0, 0x0020, 0x0020);
 			/* DMIC disable */
 			Ana_Set_Reg(AUDENC_ANA_CON7, 0x0000, 0xffff);
-			/* mic bias */
-			/* MISBIAS0 = 1P7V */
-			Ana_Set_Reg(AUDENC_ANA_CON8, 0x0001, 0xffff);
 			/* RG_BANDGAPGEN=1'b0 */
 			Ana_Set_Reg(AUDENC_ANA_CON9, 0x0, 0x1 << 12);
-			/* MICBIA0 disable */
-			Ana_Set_Reg(AUDENC_ANA_CON8, 0x0000, 0xffff);
+			mt6357_mic_bias_put(MT6357_AIN0);
 			set_capture_gpio(false);
 			/* AdcClockEnable(false); */
 			Topck_Enable(false);
@@ -4833,35 +4896,9 @@ static bool TurnOnADcPowerDCC(int ADCType, bool enable, int ECMmode)
 			Ana_Set_Reg(AFE_DCCLK_CFG0, 0x0400, 0xffff);
 			Ana_Set_Reg(AFE_DCCLK_CFG0, 0x0401, 0xffff);
 			Ana_Set_Reg(AFE_DCCLK_CFG1, 0x0100, 0xffff);
-			/* mic bias */
-			if (mCodec_data->mAudio_Ana_Mux
-				[AUDIO_MICSOURCE_MUX_IN_1] == 0) {
-				/* phone mic */
-				switch (ECMmode) {
-				case 1: /* AUDIO_MIC_MODE_DCCECMDIFF */
-					Ana_Set_Reg(AUDENC_ANA_CON8,
-						    0x7700, 0xff00);
-					break;
-				case 2:/* AUDIO_MIC_MODE_DCCECMSINGLE */
-					Ana_Set_Reg(AUDENC_ANA_CON8,
-						    0x1100, 0xff00);
-					break;
-				default:
-					Ana_Set_Reg(AUDENC_ANA_CON8,
-						    0x0000, 0xff00);
-					break;
-				}
-				/* Enable MICBIAS0, MISBIAS0 = 1P9V */
-				Ana_Set_Reg(AUDENC_ANA_CON8, 0x0021, 0x00ff);
-			} else if (mCodec_data->mAudio_Ana_Mux
-					[AUDIO_MICSOURCE_MUX_IN_1] == 1) {
-				/* headset mic */
-				/* Enable MICBIAS1, MISBIAS1 = 2P6V */
-				Ana_Set_Reg(AUDENC_ANA_CON9,
-					    0x0001, 0x0001);
-			}
 			SetMicPGAGain();
 		}
+		mt6357_mic_bias_get(mt6357_adc_input(ADCType));
 		if (ADCType == AUDIO_ANALOG_DEVICE_IN_ADC1) {
 			/* main and headset mic */
 			/* Audio L preamplifier DC coupled, DCC precharge */
@@ -4964,21 +5001,8 @@ static bool TurnOnADcPowerDCC(int ADCType, bool enable, int ECMmode)
 			/* disable Audio R preamplifier DCC precharge */
 			Ana_Set_Reg(AUDENC_ANA_CON1, 0x0, 0x1 << 2);
 		}
+		mt6357_mic_bias_put(mt6357_adc_input(ADCType));
 		if (GetAdcStatus() == false) {
-			/* mic bias */
-			if (mCodec_data->mAudio_Ana_Mux
-				[AUDIO_MICSOURCE_MUX_IN_1] == 0) {
-				/* phone mic */
-				/* Disable MICBIAS0, MISBIAS0 = 1P7V */
-				Ana_Set_Reg(AUDENC_ANA_CON8, 0x0000, 0xffff);
-			} else if (mCodec_data->mAudio_Ana_Mux
-					[AUDIO_MICSOURCE_MUX_IN_1] == 1) {
-				/* headset mic */
-				/* Disable MICBIAS1 */
-				Ana_Set_Reg(AUDENC_ANA_CON9,
-					    0x0000, 0x0001);
-
-			}
 			/* dcclk_gen_on=1'b0 */
 			Ana_Set_Reg(AFE_DCCLK_CFG0, 0x2060, 0xffff);
 			/* dcclk_pdn=1'b1 */
@@ -5762,7 +5786,93 @@ static const struct snd_kcontrol_new mt6357_pmic_Test_controls[] = {
 		       codec_debug_get,
 		       codec_debug_set),
 };
+/* MICBIAS0: all settings */
+static const struct soc_enum micbias0_vref_enum =
+	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(micbias_vref_texts), micbias_vref_texts);
+
+/* MICBIAS1: the settings allowed, filled in at probe */
+static const char *micbias1_texts[ARRAY_SIZE(micbias_vref_texts)];
+static unsigned int micbias1_codes[ARRAY_SIZE(micbias_vref_texts)];
+static struct soc_enum micbias1_vref_enum;
+
+static int micbias0_vref_get(struct snd_kcontrol *kcontrol,
+			     struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.enumerated.item[0] = micbias_vref[MT6357_MICBIAS0];
+	return 0;
+}
+
+static int micbias0_vref_put(struct snd_kcontrol *kcontrol,
+			     struct snd_ctl_elem_value *ucontrol)
+{
+	unsigned int vref = ucontrol->value.enumerated.item[0];
+	bool changed;
+
+	if (vref >= ARRAY_SIZE(micbias_vref_texts))
+		return -EINVAL;
+
+	mutex_lock(&Ana_Power_Mutex);
+	changed = vref != micbias_vref[MT6357_MICBIAS0];
+	micbias_vref[MT6357_MICBIAS0] = vref;
+	if (micbias_users[MT6357_MICBIAS0])
+		Ana_Set_Reg(AUDENC_ANA_CON8, vref << 4, 0x0070);
+	mutex_unlock(&Ana_Power_Mutex);
+
+	return changed;
+}
+
+/* MICBIAS1 through accdet when it runs it, else directly. Ana_Power_Mutex held. */
+static int mt6357_mic_bias1_set_vref(unsigned int vref)
+{
+#if IS_ENABLED(CONFIG_SND_SOC_MT6357_ACCDET)
+	if (micbias1_accdet)
+		return mt6357_accdet_set_micbias1(vref);
+#endif
+	if (micbias_users[MT6357_MICBIAS1])
+		Ana_Set_Reg(AUDENC_ANA_CON9, vref << 4, 0x0070);
+	return 0;
+}
+
+static int micbias1_vref_get(struct snd_kcontrol *kcontrol,
+			     struct snd_ctl_elem_value *ucontrol)
+{
+	unsigned int i;
+
+	for (i = 0; i < micbias1_vref_enum.items; i++)
+		if (micbias1_codes[i] == micbias_vref[MT6357_MICBIAS1])
+			break;
+
+	ucontrol->value.enumerated.item[0] = i;
+	return 0;
+}
+
+static int micbias1_vref_put(struct snd_kcontrol *kcontrol,
+			     struct snd_ctl_elem_value *ucontrol)
+{
+	unsigned int item = ucontrol->value.enumerated.item[0];
+	unsigned int vref;
+	bool changed;
+	int ret;
+
+	if (item >= micbias1_vref_enum.items)
+		return -EINVAL;
+	vref = micbias1_codes[item];
+
+	mutex_lock(&Ana_Power_Mutex);
+	changed = vref != micbias_vref[MT6357_MICBIAS1];
+	ret = mt6357_mic_bias1_set_vref(vref);
+	if (!ret)
+		micbias_vref[MT6357_MICBIAS1] = vref;
+	mutex_unlock(&Ana_Power_Mutex);
+
+	return ret ? ret : changed;
+}
+
 static const struct snd_kcontrol_new mt6357_UL_Codec_controls[] = {
+	SOC_ENUM_EXT("Mic Bias 0 Voltage", micbias0_vref_enum,
+		     micbias0_vref_get, micbias0_vref_put),
+	SOC_ENUM_EXT("Mic Bias 1 Voltage", micbias1_vref_enum,
+		     micbias1_vref_get, micbias1_vref_put),
 	SOC_ENUM_EXT("Audio_ADC_1_Switch", Audio_UL_Enum[0], Audio_ADC1_Get,
 		     Audio_ADC1_Set),
 	SOC_ENUM_EXT("Audio_ADC_2_Switch", Audio_UL_Enum[1], Audio_ADC2_Get,
@@ -6064,6 +6174,59 @@ static int mt6357_parse_mic_modes(struct device *dev)
 	return 0;
 }
 
+/*
+ * Mic bias voltages: MICBIAS0 from mediatek,micbias0-microvolt (1.9 V
+ * without it), MICBIAS1 as accdet runs it, or as the PMIC has it without
+ * accdet.
+ */
+static int mt6357_mic_bias_init(struct device *dev)
+{
+	unsigned long allowed = GENMASK(ARRAY_SIZE(micbias_vref_texts) - 1, 0);
+	unsigned int i, n = 0;
+	u32 uv = 1900000;
+	int ret;
+
+	ret = of_property_read_u32(dev->of_node, "mediatek,micbias0-microvolt",
+				   &uv);
+	if (ret && ret != -EINVAL)
+		return dev_err_probe(dev, ret,
+				     "bad mediatek,micbias0-microvolt\n");
+	for (i = 0; i < ARRAY_SIZE(micbias_vref_uv); i++)
+		if (micbias_vref_uv[i] == uv)
+			break;
+	if (i == ARRAY_SIZE(micbias_vref_uv))
+		return dev_err_probe(dev, -EINVAL,
+				     "MICBIAS0 cannot output %u uV\n", uv);
+	micbias_vref[MT6357_MICBIAS0] = i;
+	memset(micbias_users, 0, sizeof(micbias_users));
+
+	micbias1_accdet = false;
+#if IS_ENABLED(CONFIG_SND_SOC_MT6357_ACCDET)
+	ret = mt6357_accdet_get_micbias1(&allowed);
+	if (ret == -EPROBE_DEFER)
+		return dev_err_probe(dev, ret, "waiting for accdet\n");
+	if (ret >= 0) {
+		micbias1_accdet = true;
+		micbias_vref[MT6357_MICBIAS1] = ret;
+	}
+#endif
+	if (!micbias1_accdet) {
+		i = (Ana_Get_Reg(AUDENC_ANA_CON9) >> 4) & 0x7;
+		micbias_vref[MT6357_MICBIAS1] =
+			min_t(unsigned int, i, ARRAY_SIZE(micbias_vref_texts) - 1);
+	}
+
+	for_each_set_bit(i, &allowed, ARRAY_SIZE(micbias_vref_texts)) {
+		micbias1_texts[n] = micbias_vref_texts[i];
+		micbias1_codes[n] = i;
+		n++;
+	}
+	micbias1_vref_enum.items = n;
+	micbias1_vref_enum.texts = micbias1_texts;
+
+	return 0;
+}
+
 static int mtk_codec_dev_probe(struct platform_device *pdev)
 {
 	struct mt6397_chip *mt6397 = dev_get_drvdata(pdev->dev.parent);
@@ -6164,6 +6327,10 @@ static int mtk_codec_dev_probe(struct platform_device *pdev)
 	} else {
 		pr_debug("%s(), pdev->dev.of_node = NULL!!!\n", __func__);
 	}
+	ret = mt6357_mic_bias_init(&pdev->dev);
+	if (ret)
+		return ret;
+
 	pr_info("%s: dev name %s\n", __func__, dev_name(&pdev->dev));
 
 	/* the card may bind, and probe the component, during registration */
