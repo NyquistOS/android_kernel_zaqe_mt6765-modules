@@ -3516,6 +3516,11 @@ def get_overlay_modules_list():
         mgk_64_kleaf_modules.remove("//vendor/mediatek/kernel_modules/connectivity/gps/gps_scp:gps_scp")
         mgk_64_kleaf_modules.remove("//vendor/mediatek/kernel_modules/connectivity/gps/gps_stp:gps_drv_stp")
 
+        # The P30 has no NFC controller, secure element or infrared LED.
+        mgk_64_device_modules.remove("drivers/misc/mediatek/nfc/st21nfc/st21nfc.ko")
+        mgk_64_device_modules.remove("drivers/misc/mediatek/nfc/st54spi.ko")
+        mgk_64_device_modules.remove("drivers/misc/mediatek/irtx/mtk_irtx_pwm.ko")
+
     if "mt6833_overlay.config" in DEFCONFIG_OVERLAYS:
         mgk_64_kleaf_modules.append("//vendor/mediatek/kernel_modules/connectivity/wlan/core/gen4m/build/connac1x/6833:wlan_drv_gen4m_6833")
         mgk_64_kleaf_modules.remove("//vendor/mediatek/kernel_modules/gpu:gpu")
