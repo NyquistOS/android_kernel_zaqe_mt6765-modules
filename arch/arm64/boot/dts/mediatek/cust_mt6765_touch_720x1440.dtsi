@@ -17,10 +17,10 @@
 		reg = <0x5a>;
 
 		pinctrl-names = "default";
-        pinctrl-0 = <&ctp_ts_int_active &ctp_ts_reset_active &ctp_ts_i2c_mode>;
+		pinctrl-0 = <&ctp_ts_int_active &ctp_ts_reset_active &ctp_ts_i2c_mode>;
 
 		interrupt-parent = <&pio>;
-		interrupts = <0 IRQ_TYPE_EDGE_FALLING 0 0>;
+		interrupts = <0 IRQ_TYPE_EDGE_FALLING>;
 
 		reset-gpios = <&pio 174 GPIO_ACTIVE_LOW>;
 
@@ -38,7 +38,6 @@
 		pins_cmd_dat {
 			pinmux = <PINMUX_GPIO0__FUNC_GPIO0>;
 			input-enable;
-			bias-pill-up = <MTK_PUPD_SET_R1R0_11>;
 		};
 	};
 	ctp_ts_reset_active: reset_active {

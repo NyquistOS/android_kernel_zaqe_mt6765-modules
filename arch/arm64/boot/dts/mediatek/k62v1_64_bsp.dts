@@ -13,10 +13,6 @@
 /dts-v1/;
 /plugin/;
 
-&mtkheap_region_svp {
-	status = "ok";
-};
-
 /* chosen */
 &chosen {
 
@@ -32,12 +28,18 @@
 	atag,videolfb-lcmname= "nt35695B_fhd_dsi_cmd_auo_rt5081_drv";
 };
 
-&mtk_leds {
+/*
+ * The overlay is also applied by the bootloader (MediaTek LK) to its own
+ * device tree, which has no mtk_leds, dsi0 or disp_pwm label: nodes only
+ * the kernel describes are targeted by path, which LK skips when it has no
+ * such node, and the backlight's PWM link lives in mt6765.dts.
+ */
+
+/* LCD backlight, driven by the display PWM (pwms in mt6765.dts). */
+&{/soc/mtk_leds} {
 	compatible = "mediatek,pwm-leds";
 	backlight {
 		led_mode = <5>;
-		pwms = <&disp_pwm 0 39385>;
-		pwm-names = "lcd-backlight";
 		pwm_config = <0 3 0 0 0>;
 	};
 };
@@ -66,33 +68,6 @@
 		aw35615,snk_pdo_size = <1>; /* set sink pdo num*/
 		awinic,int_n = <&pio 12 0>;
 		bootmode = <42>;
-	};
-};
-
-&i2c3 {
-	ext_buck_lp4@57 {
-		regulator-name ="ext_buck_vdd2";
-		regulator-min-microvolt = <300000>;
-		regulator-max-microvolt = <1300000>;
-		vsel_pin = <0>;
-	};
-
-	ext_buck_lp4x@50 {
-		regulator-name ="ext_buck_vddq";
-		regulator-min-microvolt = <300000>;
-		regulator-max-microvolt = <1300000>;
-		vsel_pin = <1>;
-	};
-};
-
-&i2c6 {
-	#address-cells = <1>;
-	#size-cells = <0>;
-	ext_buck_vgpu@55 {
-		regulator-name ="ext_buck_vgpu";
-		regulator-min-microvolt = <300000>;
-		regulator-max-microvolt = <1300000>;
-		vsel_pin = <2>;
 	};
 };
 
@@ -239,6 +214,9 @@
  * WSP6580Q anti-pop switch (sel lines GPIO167/168) -> headphone jack.
  * The external I2S pins are muxed on demand through the audi2s1-mode
  * pinctrl states (legacy AudDrv_GPIO_I2S_Select / Audio_I2S1_Setting).
+ * The MT6357 codec interface carries two data lanes each way (MOSI0/1,
+ * MISO0/1); both are switched together and parked as inputs without bias
+ * while the interface is off, as the P30's stock firmware does.
  */
 &audgpio {
 	pinctrl-names = "aud_clk_mosi_off",
@@ -294,26 +272,36 @@
 	};
 
 	aud_dat_mosi_off: aud_dat_mosi_off {
-		pins_cmd0_dat {
-			pinmux = <PINMUX_GPIO138__FUNC_GPIO138>;
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO138__FUNC_GPIO138>,
+				 <PINMUX_GPIO139__FUNC_GPIO139>;
+			input-enable;
+			slew-rate = <0>;
+			bias-disable;
 		};
 	};
 
 	aud_dat_mosi_on: aud_dat_mosi_on {
-		pins_cmd0_dat {
-			pinmux = <PINMUX_GPIO138__FUNC_AUD_DAT_MOSI0>;
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO138__FUNC_AUD_DAT_MOSI0>,
+				 <PINMUX_GPIO139__FUNC_AUD_DAT_MOSI1>;
 		};
 	};
 
 	aud_dat_miso_off: aud_dat_miso_off {
-		pins_cmd0_dat {
-			pinmux = <PINMUX_GPIO142__FUNC_GPIO142>;
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO142__FUNC_GPIO142>,
+				 <PINMUX_GPIO143__FUNC_GPIO143>;
+			input-enable;
+			slew-rate = <0>;
+			bias-disable;
 		};
 	};
 
 	aud_dat_miso_on: aud_dat_miso_on {
-		pins_cmd0_dat {
-			pinmux = <PINMUX_GPIO142__FUNC_AUD_DAT_MISO0>;
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO142__FUNC_AUD_DAT_MISO0>,
+				 <PINMUX_GPIO143__FUNC_AUD_DAT_MISO1>;
 		};
 	};
 
@@ -450,24 +438,13 @@
 	charger_configuration= <0>;
 };
 
-&pe2 {
-	dcs_chg1_charger_current = <2000000>;
-	dcs_chg2_charger_current = <2000000>;
-};
-
-&pdc {
-	pd_vbus_upper_bound = <12000000>;
-	dcs_chg1_charger_current = <2000000>;
-	dcs_chg2_charger_current = <2000000>;
-};
-
-&pe4 {
-	dcs_chg1_charger_current = <2000000>;
-	dcs_chg2_charger_current = <2000000>;
-};
+/*
+ * The PE2, PE4 and PD charging limits stay at their mt6765.dts defaults,
+ * which are the P30's stock values: 1.5 A, and PD at 5 V only.
+ */
 
 /* DISPSYS GPIO standardization */
-&dsi0 {
+&{/soc/dsi@14014000} {
 	status = "okay";
 	#address-cells = <1>;
 	#size-cells = <0>;
@@ -541,6 +518,6 @@
 
 };
 
-#include <k62v1_64_bsp/cust.dtsi>
+#include "mt6765-zaqe-p30.dtsi"
 #include "mediatek/cust_mt6765_touch_720x1440.dtsi"
 /*End of this file, DO NOT ADD ANYTHING HERE*/
