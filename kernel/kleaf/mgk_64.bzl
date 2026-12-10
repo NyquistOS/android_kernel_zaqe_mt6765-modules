@@ -3543,6 +3543,11 @@ def get_overlay_modules_list():
         mgk_64_device_modules.remove("drivers/power/supply/mtk_pep50p.ko")
         mgk_64_device_modules.remove("drivers/power/supply/mtk_hvbpc.ko")
 
+        # The connsys Wi-Fi is a full MAC cfg80211 driver: nothing uses mac80211.
+        mgk_64_common_eng_modules.remove("net/mac80211/mac80211.ko")
+        mgk_64_common_userdebug_modules.remove("net/mac80211/mac80211.ko")
+        mgk_64_common_user_modules.remove("net/mac80211/mac80211.ko")
+
     if "mt6833_overlay.config" in DEFCONFIG_OVERLAYS:
         mgk_64_kleaf_modules.append("//vendor/mediatek/kernel_modules/connectivity/wlan/core/gen4m/build/connac1x/6833:wlan_drv_gen4m_6833")
         mgk_64_kleaf_modules.remove("//vendor/mediatek/kernel_modules/gpu:gpu")

@@ -113,7 +113,6 @@ mtk_fpsgo.ko
 rps_perf.ko
 bt_drv_connac1x.ko
 cfg80211.ko
-mac80211.ko
 mtk_disp_sec.ko
 sec.ko
 widevine_driver.ko
