@@ -814,48 +814,31 @@ static void send_key_event(u32 keycode, u32 flag)
 	}
 }
 
+/*
+ * Report the jack state for a cable: a headset (4-pole, with mic) is a
+ * headphone and a microphone, a 3-pole plug a headphone only. Each report
+ * gives the whole state, so a cable recognised as another type (a slow
+ * 4-pole insertion first seen as 3-pole, say) leaves nothing of the
+ * previous one behind.
+ */
 static void send_status_event(u32 cable_type, u32 status)
 {
 	int report = 0;
 
 	switch (cable_type) {
+	case NO_DEVICE:
+		/* nothing recognised, or no longer: nothing to report */
+		break;
 	case HEADSET_NO_MIC:
 		if (status)
 			report = SND_JACK_HEADPHONE;
-		else
-			report = 0;
-		snd_soc_jack_report(&accdet->jack, report,
-				SND_JACK_HEADPHONE);
-		/* when plug 4-pole out, if both AB=3 AB=0 happen,3-pole plug
-		 * in will be incorrectly reported, then 3-pole plug-out is
-		 * reported,if no mantory 4-pole plug-out, icon would be
-		 * visible.
-		 */
-		if (status == 0) {
-			report = 0;
-			snd_soc_jack_report(&accdet->jack, report,
-					SND_JACK_MICROPHONE);
-		}
 		pr_info("accdet HEADPHONE(3-pole) %s\n",
 			status ? "PlugIn" : "PlugOut");
 		break;
 	case HEADSET_MIC:
-		/* when plug 4-pole out, 3-pole plug out should also be
-		 * reported for slow plug-in case
-		 */
-		if (status == 0) {
-			report = 0;
-			snd_soc_jack_report(&accdet->jack, report,
-					SND_JACK_HEADPHONE);
-		}
 		if (status)
-			report = SND_JACK_MICROPHONE;
-		else
-			report = 0;
-
-		snd_soc_jack_report(&accdet->jack, report,
-				SND_JACK_MICROPHONE);
-		pr_info("accdet MICROPHONE(4-pole) %s\n",
+			report = SND_JACK_HEADSET;
+		pr_info("accdet HEADSET(4-pole) %s\n",
 			status ? "PlugIn" : "PlugOut");
 		/* when press key for a long time then plug in
 		 * even recoginized as 4-pole
@@ -868,17 +851,18 @@ static void send_status_event(u32 cable_type, u32 status)
 	case LINE_OUT_DEVICE:
 		if (status)
 			report = SND_JACK_LINEOUT;
-		else
-			report = 0;
-
-		snd_soc_jack_report(&accdet->jack, report,
-				SND_JACK_LINEOUT);
 		pr_info("accdet LineOut %s\n",
 			status ? "PlugIn" : "PlugOut");
 		break;
 	default:
 		pr_info("%s Invalid cableType\n", __func__);
+		if (status)
+			return;
+		break;
 	}
+
+	snd_soc_jack_report(&accdet->jack, report,
+			    SND_JACK_HEADSET | SND_JACK_LINEOUT);
 }
 
 static void multi_key_detection(u32 cur_AB)
