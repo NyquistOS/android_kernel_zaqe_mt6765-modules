@@ -234,12 +234,13 @@ static struct snd_soc_dai_driver mtk_dai_stub_dai[] = {
 		.capture = {
 
 				.stream_name = MT_SOC_UL1_STREAM_NAME,
-				.rates = SOC_HIGH_USE_RATE,
-				.formats = SND_SOC_ADV_MT_FMTS,
+				.rates = SOC_ADDA_UL_RATES,
+				.formats = SOC_ADDA_UL_FMTS,
 				.channels_min = 1,
-				.channels_max = 4,
-				.rate_min = 8000,
-				.rate_max = 260000,
+				.channels_max = SOC_ADDA_UL_CHANNELS_MAX,
+				.rate_min = SOC_ADDA_UL_RATE_MIN,
+				.rate_max = SOC_ADDA_UL_RATE_MAX,
+				.sig_bits = SOC_ADDA_UL_SIG_BITS,
 			},
 		.name = MT_SOC_UL1DAI_NAME,
 	},

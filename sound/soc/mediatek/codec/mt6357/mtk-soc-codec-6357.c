@@ -179,10 +179,14 @@ int (*set_hp_impedance_ctl)(bool enable) = NULL;
 				SNDRV_PCM_FMTBIT_S16_BE |\
 				SNDRV_PCM_FMTBIT_U16_LE |\
 				SNDRV_PCM_FMTBIT_U16_BE)
-/* @} Build pass: */
-#define SOC_HIGH_USE_RATE (\
-				SNDRV_PCM_RATE_CONTINUOUS |\
-				SNDRV_PCM_RATE_8000_192000)
+/*
+ * Uplink: the MT6357 ADC runs at 8, 16, 32 and 48 kHz and sends up to 24
+ * bits a sample over MTKAIF.
+ */
+#define MT6357_UL_RATES (SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_16000 |\
+			 SNDRV_PCM_RATE_32000 | SNDRV_PCM_RATE_48000)
+#define MT6357_UL_FORMATS (SNDRV_PCM_FMTBIT_S16_LE | SNDRV_PCM_FMTBIT_S32_LE)
+#define MT6357_UL_SIG_BITS 24
 static void Audio_Amp_Change(int channels, bool enable);
 static void SavePowerState(void)
 {
@@ -2571,8 +2575,9 @@ static struct snd_soc_dai_driver mtk_6357_dai_codecs[] = {
 		     .stream_name = MT_SOC_UL1_STREAM_NAME,
 		     .channels_min = 1,
 		     .channels_max = 2,
-		     .rates = SOC_HIGH_USE_RATE,
-		     .formats = SND_SOC_ADV_MT_FMTS,
+		     .rates = MT6357_UL_RATES,
+		     .formats = MT6357_UL_FORMATS,
+		     .sig_bits = MT6357_UL_SIG_BITS,
 		     },
 	 },
 	{

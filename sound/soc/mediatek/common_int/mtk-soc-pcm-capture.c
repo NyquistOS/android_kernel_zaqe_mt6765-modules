@@ -63,8 +63,6 @@ static int capture_hdinput_control;
 static const void *irq_user_id;
 static unsigned int irq2_cnt;
 static bool mPrepareDone;
-static int use_adc2_for_ch1_ch2;
-static bool is_adc1_closed_before;
 
 static int cap_mem_blk;
 static int cap_mem_blk_io;
@@ -142,96 +140,23 @@ static int Audio_Irq2cnt_Set(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
-static int capture_use_adc2_for_ch1_ch2_get(struct snd_kcontrol *kcontrol,
-					    struct snd_ctl_elem_value *ucontrol)
-{
-	pr_debug("%s(), mtk_ap_dmic_control %d\n", __func__,
-		 use_adc2_for_ch1_ch2);
-	ucontrol->value.integer.value[0] = use_adc2_for_ch1_ch2;
-
-	return 0;
-}
-
-static int capture_use_adc2_for_ch1_ch2_set(struct snd_kcontrol *kcontrol,
-					    struct snd_ctl_elem_value *ucontrol)
-{
-	if (ucontrol->value.enumerated.item[0] > ARRAY_SIZE(capture_HD_input)) {
-		pr_err("return -EINVAL\n");
-		return -EINVAL;
-	}
-
-	use_adc2_for_ch1_ch2 = ucontrol->value.integer.value[0];
-	pr_debug("%s(), use_adc2_for_ch1_ch2 %d\n", __func__,
-		 use_adc2_for_ch1_ch2);
-	AudDrv_Clk_On();
-
-	if (use_adc2_for_ch1_ch2) {
-		unsigned int eSamplingRate =
-			get_dai_rate(Soc_Aud_Digital_Block_ADDA_UL);
-
-		/* turn off adc1 */
-		is_adc1_closed_before = true;
-		SetIntfConnection(Soc_Aud_InterCon_DisConnect,
-				  Soc_Aud_AFE_IO_Block_ADDA_UL, cap_mem_blk_io);
-		SetMemoryPathEnable(Soc_Aud_Digital_Block_ADDA_UL, false);
-		if (GetMemoryPathEnable(Soc_Aud_Digital_Block_ADDA_UL) == false)
-			set_adc_enable(false);
-
-		/* turn on adc2 */
-		if (GetMemoryPathEnable(Soc_Aud_Digital_Block_ADDA_UL2) ==
-		    false) {
-			pr_debug("%s(), sample rate = %d", __func__,
-				eSamplingRate);
-			SetMemoryPathEnable(Soc_Aud_Digital_Block_ADDA_UL2,
-					    true);
-			set_adc2_in(eSamplingRate);
-			set_adc2_enable(true);
-		} else {
-			SetMemoryPathEnable(Soc_Aud_Digital_Block_ADDA_UL2,
-					    true);
-		}
-
-		SetIntfConnection(Soc_Aud_InterCon_Connection,
-				  Soc_Aud_AFE_IO_Block_ADDA_UL2,
-				  cap_mem_blk_io);
-		EnableAfe(true);
-	} else {
-		SetIntfConnection(Soc_Aud_InterCon_DisConnect,
-				  Soc_Aud_AFE_IO_Block_ADDA_UL2,
-				  cap_mem_blk_io);
-
-		SetMemoryPathEnable(Soc_Aud_Digital_Block_ADDA_UL2, false);
-		if (GetMemoryPathEnable(Soc_Aud_Digital_Block_ADDA_UL2) ==
-		    false)
-			set_adc2_enable(false);
-
-		EnableAfe(false);
-	}
-
-	AudDrv_Clk_Off();
-	return 0;
-}
-
 static const struct snd_kcontrol_new Audio_snd_capture_controls[] = {
 	SOC_ENUM_EXT("Audio_capture_hd_Switch", Audio_capture_Enum[0],
 		     Audio_capture_hdinput_Get, Audio_capture_hdinput_Set),
 	SOC_SINGLE_EXT("Audio IRQ2 CNT", SND_SOC_NOPM, 0, IRQ_MAX_RATE, 0,
 		       Audio_Irq2cnt_Get, Audio_Irq2cnt_Set),
-	SOC_ENUM_EXT("capture_use_adc2_for_ch1_ch2", Audio_capture_Enum[0],
-		     capture_use_adc2_for_ch1_ch2_get,
-		     capture_use_adc2_for_ch1_ch2_set),
 };
 
 static struct snd_pcm_hardware mtk_capture_hardware = {
 	.info = (SNDRV_PCM_INFO_MMAP | SNDRV_PCM_INFO_INTERLEAVED |
 		 SNDRV_PCM_INFO_RESUME | SNDRV_PCM_INFO_MMAP_VALID |
 		 SNDRV_PCM_INFO_NO_PERIOD_WAKEUP),
-	.formats = SND_SOC_ADV_MT_FMTS,
-	.rates = SOC_HIGH_USE_RATE,
-	.rate_min = SOC_HIGH_USE_RATE_MIN,
-	.rate_max = SOC_HIGH_USE_RATE_MAX,
-	.channels_min = SOC_HIGH_USE_CHANNELS_MIN,
-	.channels_max = SOC_HIGH_USE_CHANNELS_MAX,
+	.formats = SOC_ADDA_UL_FMTS,
+	.rates = SOC_ADDA_UL_RATES,
+	.rate_min = SOC_ADDA_UL_RATE_MIN,
+	.rate_max = SOC_ADDA_UL_RATE_MAX,
+	.channels_min = 1,
+	.channels_max = SOC_ADDA_UL_CHANNELS_MAX,
 	.buffer_bytes_max = UL1_MAX_BUFFER_SIZE,
 	.period_bytes_max = UL1_MAX_BUFFER_SIZE,
 	.periods_min = UL1_MIN_PERIOD_SIZE,
@@ -248,8 +173,8 @@ static int mtk_capture_pcm_prepare(struct snd_soc_component *component,
 	if (mPrepareDone == false) {
 		SetMemifSubStream(cap_mem_blk, substream);
 
-		if (substream->runtime->format == SNDRV_PCM_FORMAT_S32_LE ||
-		    substream->runtime->format == SNDRV_PCM_FORMAT_U32_LE) {
+		/* S32_LE carries the 24 bits of the uplink in its upper bits */
+		if (substream->runtime->format == SNDRV_PCM_FORMAT_S32_LE) {
 			SetMemIfFetchFormatPerSample(
 				cap_mem_blk,
 				AFE_WLEN_32_BIT_ALIGN_8BIT_0_24BIT_DATA);
@@ -278,42 +203,9 @@ static int mtk_capture_pcm_prepare(struct snd_soc_component *component,
 					    true);
 		}
 
-		/* 3-mic setting*/
-		if (substream->runtime->channels > 2) {
-			SetIntfConnection(Soc_Aud_InterCon_Connection,
-					  Soc_Aud_AFE_IO_Block_ADDA_UL,
-					  Soc_Aud_AFE_IO_Block_MEM_VUL);
-			SetIntfConnection(Soc_Aud_InterCon_Connection,
-					  Soc_Aud_AFE_IO_Block_ADDA_UL2,
-					  Soc_Aud_AFE_IO_Block_MEM_VUL_DATA2);
-
-			if (substream->runtime->format ==
-				    SNDRV_PCM_FORMAT_S32_LE ||
-			    substream->runtime->format ==
-				    SNDRV_PCM_FORMAT_U32_LE)
-				SetConnectionFormat(
-					OUTPUT_DATA_FORMAT_24BIT,
-					Soc_Aud_AFE_IO_Block_MEM_VUL);
-			else
-				SetConnectionFormat(
-					OUTPUT_DATA_FORMAT_16BIT,
-					Soc_Aud_AFE_IO_Block_MEM_VUL);
-
-			if (GetMemoryPathEnable(
-				    Soc_Aud_Digital_Block_ADDA_UL2) == false) {
-				SetMemoryPathEnable(
-					Soc_Aud_Digital_Block_ADDA_UL2, true);
-				set_adc2_in(substream->runtime->rate);
-				set_adc2_enable(true);
-			} else {
-				SetMemoryPathEnable(
-					Soc_Aud_Digital_Block_ADDA_UL2, true);
-			}
-		} else {
-			SetIntfConnection(Soc_Aud_InterCon_Connection,
-					  Soc_Aud_AFE_IO_Block_ADDA_UL,
-					  cap_mem_blk_io);
-		}
+		SetIntfConnection(Soc_Aud_InterCon_Connection,
+				  Soc_Aud_AFE_IO_Block_ADDA_UL,
+				  cap_mem_blk_io);
 
 		mPrepareDone = true;
 	}
@@ -417,13 +309,8 @@ static int mtk_capture_pcm_hw_free(struct snd_soc_component *component,
 }
 
 static struct snd_pcm_hw_constraint_list constraints_sample_rates = {
-	.count = ARRAY_SIZE(soc_high_supported_sample_rates),
-	.list = soc_high_supported_sample_rates,
-};
-
-static struct snd_pcm_hw_constraint_list constraints_channels = {
-	.count = ARRAY_SIZE(soc_multiple_supported_channels),
-	.list = soc_multiple_supported_channels,
+	.count = ARRAY_SIZE(soc_adda_ul_supported_sample_rates),
+	.list = soc_adda_ul_supported_sample_rates,
 };
 
 static int mtk_capture_pcm_open(struct snd_soc_component *component,
@@ -443,10 +330,9 @@ static int mtk_capture_pcm_open(struct snd_soc_component *component,
 
 	ret = snd_pcm_hw_constraint_list(runtime, 0, SNDRV_PCM_HW_PARAM_RATE,
 					 &constraints_sample_rates);
-	ret = snd_pcm_hw_constraint_list(
-		runtime, 0, SNDRV_PCM_HW_PARAM_CHANNELS, &constraints_channels);
-	ret = snd_pcm_hw_constraint_integer(runtime,
-					    SNDRV_PCM_HW_PARAM_PERIODS);
+	if (ret >= 0)
+		ret = snd_pcm_hw_constraint_integer(runtime,
+						    SNDRV_PCM_HW_PARAM_PERIODS);
 
 	if (ret < 0) {
 		pr_err("capture_pcm_close\n");
@@ -460,45 +346,20 @@ static int mtk_capture_pcm_open(struct snd_soc_component *component,
 /* undo what prepare set up */
 static void mtk_capture_release_path(struct snd_pcm_substream *substream)
 {
-	if (mPrepareDone == true) {
-		if (!is_adc1_closed_before) {
-			SetMemoryPathEnable(Soc_Aud_Digital_Block_ADDA_UL,
-					    false);
-			if (GetMemoryPathEnable(
-				    Soc_Aud_Digital_Block_ADDA_UL) == false)
-				set_adc_enable(false);
-		} else {
-			pr_debug(
-				"%s(), bypass disable adc, already disable before.",
-				__func__);
-			is_adc1_closed_before = false;
-		}
+	if (!mPrepareDone)
+		return;
 
-		/* 3-mic setting */
-		if (substream->runtime->channels > 2) {
-			SetIntfConnection(Soc_Aud_InterCon_DisConnect,
-					  Soc_Aud_AFE_IO_Block_ADDA_UL,
-					  Soc_Aud_AFE_IO_Block_MEM_VUL);
-			SetIntfConnection(Soc_Aud_InterCon_DisConnect,
-					  Soc_Aud_AFE_IO_Block_ADDA_UL2,
-					  Soc_Aud_AFE_IO_Block_MEM_VUL_DATA2);
+	SetMemoryPathEnable(Soc_Aud_Digital_Block_ADDA_UL, false);
+	if (GetMemoryPathEnable(Soc_Aud_Digital_Block_ADDA_UL) == false)
+		set_adc_enable(false);
 
-			SetMemoryPathEnable(Soc_Aud_Digital_Block_ADDA_UL2,
-					    false);
-			if (GetMemoryPathEnable(
-				    Soc_Aud_Digital_Block_ADDA_UL2) == false)
-				set_adc2_enable(false);
-		} else {
-			SetIntfConnection(Soc_Aud_InterCon_DisConnect,
-					  Soc_Aud_AFE_IO_Block_ADDA_UL,
-					  cap_mem_blk_io);
-		}
+	SetIntfConnection(Soc_Aud_InterCon_DisConnect,
+			  Soc_Aud_AFE_IO_Block_ADDA_UL, cap_mem_blk_io);
 
-		RemoveMemifSubStream(cap_mem_blk, substream);
+	RemoveMemifSubStream(cap_mem_blk, substream);
 
-		EnableAfe(false);
-		mPrepareDone = false;
-	}
+	EnableAfe(false);
+	mPrepareDone = false;
 }
 
 static int mtk_capture_pcm_close(struct snd_soc_component *component,

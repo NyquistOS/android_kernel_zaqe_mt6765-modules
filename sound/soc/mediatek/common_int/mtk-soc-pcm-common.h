@@ -171,6 +171,15 @@ static const unsigned int soc_i2s1_supported_sample_rates[13] = {
 static const unsigned int soc_adda_ul_supported_sample_rates[4] = {
 	8000, 16000, 32000, 48000};
 
+/*
+ * Samples of the ADDA uplink: up to 24 bits from the PMIC ADC, which the VUL
+ * memif stores as S16_LE or in the upper 24 bits of S32_LE. Two channels,
+ * from the left and right preamplifier and ADC of the MT6357.
+ */
+#define SOC_ADDA_UL_FMTS (SNDRV_PCM_FMTBIT_S16_LE | SNDRV_PCM_FMTBIT_S32_LE)
+#define SOC_ADDA_UL_SIG_BITS 24
+#define SOC_ADDA_UL_CHANNELS_MAX 2
+
 /* Conventional and unconventional channels supported */
 static const unsigned int soc_multiple_supported_channels[3] = {1, 2, 4};
 
