@@ -476,6 +476,8 @@ static struct snd_soc_dai_driver mtk_dai_stub_dai[] = {
 				.channels_max = 2,
 				.rate_min = 8000,
 				.rate_max = 192000,
+				/* the memif fetches at most 24 bits a sample */
+				.sig_bits = 24,
 			},
 		.name = MT_SOC_I2S0DL1_NAME,
 		.ops = &mtk_dai_stub_ops,
@@ -489,6 +491,8 @@ static struct snd_soc_dai_driver mtk_dai_stub_dai[] = {
 				.channels_max = 2,
 				.rate_min = 8000,
 				.rate_max = 192000,
+				/* the memif fetches at most 24 bits a sample */
+				.sig_bits = 24,
 			},
 		.name = MT_SOC_DEEP_BUFFER_DL_NAME,
 		.ops = &mtk_dai_stub_ops,
