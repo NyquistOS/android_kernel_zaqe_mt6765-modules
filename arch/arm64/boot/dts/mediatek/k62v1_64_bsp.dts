@@ -412,7 +412,7 @@
 &charger {
 	/*
 	 * 0 = SINGLE_CHARGER (enum charger_configuration).
-	 * This board has exactly one charger (primary_chg / mt6370); there is no
+	 * This board has exactly one charger (primary_chg, the BQ25601); there is no
 	 * "secondary_chg" node anywhere in its DT. The inherited <1>
 	 * (DUAL_CHARGERS_IN_SERIES) was copied from k61v1_64_bsp.dts, which does
 	 * declare a secondary charger. With <1>, charger_init_algo() fails the
