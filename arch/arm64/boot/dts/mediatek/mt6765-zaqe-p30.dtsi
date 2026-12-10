@@ -103,22 +103,6 @@
 };
 
 /*
- * SIM pins as the modem sees them. The P30 has no SIM slot and does not
- * use the modem, but the CCCI driver it ships (ccci_md_all) still looks
- * these up when the modem asks for them, so they stay.
- */
-&gpio_usage_mapping {
-	GPIO_SIM2_SIO = <&pio 35 0>;
-	GPIO_SIM2_SRST = <&pio 36 0>;
-	GPIO_SIM2_SCLK = <&pio 37 0>;
-	GPIO_SIM1_SCLK = <&pio 38 0>;
-	GPIO_SIM1_SRST = <&pio 39 0>;
-	GPIO_SIM1_SIO = <&pio 40 0>;
-	GPIO_SIM2_HOT_PLUG = <&pio 46 0>;
-	GPIO_SIM1_HOT_PLUG = <&pio 47 0>;
-};
-
-/*
  * Default state of every pin, set by the bootloader (MediaTek LK) from the
  * overlaid device tree. One entry per pin:
  *   <pin mode direction output pull-enable pull-select schmitt-trigger>
@@ -451,4 +435,211 @@
 	mediatek,kpd-hw-dl-key1 = <1>;
 	mediatek,kpd-hw-dl-key2 = <8>;
 	status = "okay";
+};
+
+/*
+ * Hardware of the MT6765 and of its reference design that the P30 does not
+ * use, and whose drivers it does not build: the camera pipeline, the
+ * modem, GPS, NFC and the infrared transmitter. The P30 has no camera, no
+ * SIM slot or modem image, no NFC controller and no IR LED, and NyquistOS
+ * does not use the GPS of the connsys.
+ *
+ * Camera: the ISP, sensor interface, camera SV, CCU, depth and face
+ * detection engines, and the camera, lens, flash and QoS nodes of the
+ * camera drivers. The camsys clock controller and the camera power domain
+ * stay: the SMI and power domain drivers use them.
+ */
+&{/dpe@15028000} {
+	status = "disabled";
+};
+
+&{/fdvt@1502b000} {
+	status = "disabled";
+};
+
+&{/cam_qos_legacy} {
+	status = "disabled";
+};
+
+&{/cam_mem} {
+	status = "disabled";
+};
+
+&{/camsysisp@1a000000} {
+	status = "disabled";
+};
+
+&{/cam1@1a003000} {
+	status = "disabled";
+};
+
+&{/cam2@1a004000} {
+	status = "disabled";
+};
+
+&{/cam3@1a005000} {
+	status = "disabled";
+};
+
+&{/cam_set@1a00b000} {
+	status = "disabled";
+};
+
+&{/cama_set@1a00c000} {
+	status = "disabled";
+};
+
+&{/camb_set@1a00d000} {
+	status = "disabled";
+};
+
+&{/cam_inner@1a013000} {
+	status = "disabled";
+};
+
+&{/cama_inner@1a014000} {
+	status = "disabled";
+};
+
+&{/camb_inner@1a015000} {
+	status = "disabled";
+};
+
+&{/cam_clear@1a01b000} {
+	status = "disabled";
+};
+
+&{/cama_clear@1a01c000} {
+	status = "disabled";
+};
+
+&{/camb_clear@1a01d000} {
+	status = "disabled";
+};
+
+&{/cama_ext@1a024000} {
+	status = "disabled";
+};
+
+&{/camb_ext@1a025000} {
+	status = "disabled";
+};
+
+&{/seninf1@1a040000} {
+	status = "disabled";
+};
+
+&{/seninf2@1a041000} {
+	status = "disabled";
+};
+
+&{/seninf3@1a042000} {
+	status = "disabled";
+};
+
+&{/seninf4@1a043000} {
+	status = "disabled";
+};
+
+&{/kd_camera_hw1@1a040000} {
+	status = "disabled";
+};
+
+&{/camsv1@1a050000} {
+	status = "disabled";
+};
+
+&{/camsv2@1a051000} {
+	status = "disabled";
+};
+
+&{/camsv3@1a052000} {
+	status = "disabled";
+};
+
+&{/camsv4@1a053000} {
+	status = "disabled";
+};
+
+&{/camera_af_hw_node} {
+	status = "disabled";
+};
+
+&{/flashlight_core} {
+	status = "disabled";
+};
+
+&{/mtk_composite_v4l2_1} {
+	status = "disabled";
+};
+
+&{/ccu@1a0b1000} {
+	status = "disabled";
+};
+
+/*
+ * Modem: the CCIF and CLDMA channels, the modem SCP and ADC channels, AMMS,
+ * and the modem temperature and radio configuration nodes. The mddriver
+ * node stays enabled: the SPM and PBM drivers read their modem settings
+ * from it whether or not a modem driver is built.
+ */
+&{/amms_control} {
+	status = "disabled";
+};
+
+&{/md-ccif0@1020a000} {
+	status = "disabled";
+};
+
+&{/md-ccif1@1020c000} {
+	status = "disabled";
+};
+
+&{/md-ccif2@1023d000} {
+	status = "disabled";
+};
+
+&{/md-ccif3@1023f000} {
+	status = "disabled";
+};
+
+&{/ccifdriver@10209000} {
+	status = "disabled";
+};
+
+&{/cldmadriver@10014000} {
+	status = "disabled";
+};
+
+&{/ccci-scp} {
+	status = "disabled";
+};
+
+&{/md-auxadc} {
+	status = "disabled";
+};
+
+&{/modem_temp_share@10018000} {
+	status = "disabled";
+};
+
+&{/radio_md_cfg} {
+	status = "disabled";
+};
+
+/* GPS, NFC and the infrared transmitter. */
+&{/gps} {
+	status = "disabled";
+};
+
+&{/nfc} {
+	status = "disabled";
+};
+
+&{/irq_nfc} {
+	status = "disabled";
+};
+
+&{/irtx_pwm} {
+	status = "disabled";
 };
