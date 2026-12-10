@@ -798,6 +798,8 @@ unsigned int GeneralSampleRateTransform(unsigned int sampleRate)
 		return Soc_Aud_I2S_SAMPLERATE_I2S_192K;
 	case 260000:
 		return Soc_Aud_I2S_SAMPLERATE_I2S_260K;
+	case 384000:
+		return Soc_Aud_I2S_SAMPLERATE_I2S_384K;
 	default:
 		pr_warn("[AudioWarn] %s() sampleRate(%d) is invalid, use 44.1kHz!!!\n",
 			__func__, sampleRate);

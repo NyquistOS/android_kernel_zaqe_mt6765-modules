@@ -1307,6 +1307,8 @@ unsigned int SampleRateTransformI2s(unsigned int SampleRate)
 		return Soc_Aud_I2S_SAMPLERATE_I2S_192K;
 	case 260000:
 		return Soc_Aud_I2S_SAMPLERATE_I2S_260K;
+	case 384000:
+		return Soc_Aud_I2S_SAMPLERATE_I2S_384K;
 	default:
 		break;
 	}
