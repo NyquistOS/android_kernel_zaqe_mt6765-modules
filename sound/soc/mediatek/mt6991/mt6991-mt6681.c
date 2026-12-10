@@ -90,6 +90,7 @@ static const struct soc_enum mt6991_spk_type_enum[] = {
 static unsigned int volume_throttle[BATTERY_PERCENT_LEVEL_NUM];
 static unsigned int last_level;
 
+#if IS_ENABLED(CONFIG_SND_SOC_RT5512)
 static void update_volume_throttle(const char *volume_name_l,
 				   const char *volume_name_r,
 				   int old_level, int new_level)
@@ -145,6 +146,7 @@ static void update_volume_throttle(const char *volume_name_l,
 		dev_info(component->dev, "New volume: %ld, ret=%d\n", ucontrol.value.integer.value[0], ret);
 	}
 }
+#endif
 
 static void audio_pt_battery_percent_cb(enum BATTERY_PERCENT_LEVEL_TAG level)
 {
