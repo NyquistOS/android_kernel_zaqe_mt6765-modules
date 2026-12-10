@@ -3533,6 +3533,12 @@ def get_overlay_modules_list():
         mgk_64_device_modules.remove("drivers/char/rpmb/rpmb.ko")
         mgk_64_device_modules.remove("drivers/char/rpmb/rpmb-mtk.ko")
 
+        # The MT6765 has no UFS host: the P30 stores to eMMC.
+        mgk_64_device_modules.remove("drivers/ufs/vendor/ufs-mediatek-mod.ko")
+        mgk_64_device_modules.remove("drivers/ufs/vendor/ufs-mediatek-mod-ise.ko")
+        mgk_64_device_modules.remove("drivers/ufs/ufs-mediatek-dbg.ko")
+        mgk_64_device_modules.remove("drivers/phy/mediatek/phy-mtk-ufs.ko")
+
     if "mt6833_overlay.config" in DEFCONFIG_OVERLAYS:
         mgk_64_kleaf_modules.append("//vendor/mediatek/kernel_modules/connectivity/wlan/core/gen4m/build/connac1x/6833:wlan_drv_gen4m_6833")
         mgk_64_kleaf_modules.remove("//vendor/mediatek/kernel_modules/gpu:gpu")

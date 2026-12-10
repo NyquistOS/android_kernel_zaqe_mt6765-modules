@@ -53,8 +53,6 @@ mtk-mmc.ko
 mtk-mmc-wp.ko
 teeperf.ko
 mcDrvModule.ko
-ufs-mediatek-mod.ko
-ufs-mediatek-dbg.ko
 mt6577_auxadc.ko
 rtc-mt6397.ko
 spi-mt65xx.ko
