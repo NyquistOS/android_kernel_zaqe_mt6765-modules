@@ -121,8 +121,9 @@ config SND_SOC_ES9018K2M
 	help
 	  Enable support for the ESS ES9018K2M stereo 32-bit hi-fi DAC
 	  connected over I2C, running as an I2S clock consumer with a
-	  local oscillator. Supports dual-mono configurations where two
-	  chips reproduce one channel each.
+	  local oscillator. Supports a single stereo chip and dual-mono
+	  pairs where two chips reproduce one channel each, and exposes
+	  every setting of the chip as a mixer control.
 	  Select N if you don't have an ES9018K2M on board.
 	  Select M to build this as module.
 
