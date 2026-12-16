@@ -382,12 +382,14 @@ static int mtk_deep_buffer_dl_prepare(struct snd_soc_component *component,
 				  deep_buffer_mem_blk_io,
 				  Soc_Aud_AFE_IO_Block_I2S1_DAC_2);
 
-		/* External I2S1 (AFE_I2S_CON3) serializer feeds the ES9018 DAC
-		 * on this DAP. The deep-buffer path previously enabled only the
-		 * internal I2S DAC out (I2S_OUT_DAC) and never drove the physical
-		 * I2S1 output, so deep-buffer playback (the default media path)
-		 * was silent unless the I2S0DL1 path had already turned I2S1 on.
-		 * Mirror mtk-soc-pcm-dl1-i2s0Dl1.c and drive I2S1 here too. */
+		/* The ES9018K2M DACs are on the I2S1 pins (GPIO26..28), which
+		 * AFE_I2S_CON1 drives: that is I2S_OUT_DAC, set up below by
+		 * SetI2SDacOut() from O28/O29. AFE_I2S_CON3 (I2S_OUT_2) sends
+		 * O00/O01 and reaches no pin of this board; the Android Common
+		 * Kernel's AFE plays to the DACs with it off. It is enabled here
+		 * as in mtk-soc-pcm-dl1-i2s0Dl1.c, which is how deep-buffer
+		 * playback first stopped being silent; why that helped was
+		 * never established. */
 		u32AudioI2S = SampleRateTransform(runtime->rate,
 				Soc_Aud_Digital_Block_I2S_OUT_2) << 8;
 		u32AudioI2S |= Soc_Aud_I2S_FORMAT_I2S << 3;
